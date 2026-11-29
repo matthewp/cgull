@@ -21,7 +21,16 @@ int main(void)
     return cg_run();
 }</pre>
 
-<p>Deployed, it answers <code>/hello/world</code> with a greeting, from
+<p>To make one of your own, with Node.js 20 or later:</p>
+
+<pre>$ npm create cgull hello
+$ cd hello
+$ npm install
+$ npm run dev</pre>
+
+<p>Chapter 1 goes on from there.</p>
+
+<p>Deployed, the program above answers <code>/hello/world</code> with a greeting, from
 whichever of Cloudflare's data centres is nearest the visitor. The program is the one you see: there
 is no event loop to start and no server to configure. Each request runs
 the program from the top of <code>main</code>, in a fresh instance with its
