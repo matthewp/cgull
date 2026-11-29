@@ -16,12 +16,6 @@ cgull downloads wasi-sdk, a Clang set up for WebAssembly, into
 $ cd hello
 $ npm install</pre>
 
-<p class=note>cgull is not yet on npm. Until it is, clone <a
-href="https://github.com/matthewp/cgull" target=_blank>its repository</a>
-and run the command from there, as <code>node ~/cgull/bin/cgull.js new
-hello</code>; the new project's <code>package.json</code> points back at
-that checkout.</p>
-
 <p>The project has a few files. <code>src/main.c</code> is the program.
 <code>public/</code> holds static files, such as a stylesheet, that are
 served without involving the program. <code>wrangler.jsonc</code> is the
