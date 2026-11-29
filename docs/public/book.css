@@ -174,7 +174,7 @@ li { margin-bottom: 0.3em; }
 	text-align: center;
 	font-size: 0.75rem;
 	font-style: italic;
-	color: var(--muted);
+	color: #5e594f; /* --muted is too faint on the desk colour */
 	margin: 0 1rem 2rem;
 }
 

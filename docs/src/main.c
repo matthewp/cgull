@@ -63,7 +63,7 @@ static chapter chapters[] = {
 	"app (Cloudflare Workers in C) with me."
 
 // Bump when public/book.css changes, so browsers fetch the new one.
-#define STYLE_VERSION "9"
+#define STYLE_VERSION "10"
 
 // Roughly what a page of the printed book held.
 #define PAGE_CHARS 2600
@@ -140,11 +140,17 @@ static void errata_page(cg_req *req, cg_res *res);
 
 // --- Layout ----------------------------------------------------------------
 
-static void page_start(cg_res *res, const char *title, const char *body_class) {
+#define DESCRIPTION                                                        \
+	"cgull lets you write Cloudflare Workers in C: a router, request and "  \
+	"response helpers, and a command that compiles them to WebAssembly."
+
+static void page_start(cg_res *res, const char *title, const char *description,
+                       const char *body_class) {
 	cg_printf(res,
 	          "<!doctype html>\n<html lang=en>\n<meta charset=utf-8>\n"
 	          "<meta name=viewport content=\"width=device-width, initial-scale=1\">\n"
 	          "<title>%s</title>\n"
+	          "<meta name=description content=\"%s\">\n"
 	          "<link rel=stylesheet href=\"/book.css?v=" STYLE_VERSION "\">\n"
 	          "<link rel=icon href=/favicon.svg>\n"
 	          "<body class=\"%s\">\n"
@@ -152,7 +158,7 @@ static void page_start(cg_res *res, const char *title, const char *body_class) {
 	          "<span><a href=\"/#contents\">Contents</a> <a href=/reference>Reference</a> "
 	          "<a href=/index>Index</a> <a href=\"" SOURCE_URL "\" target=_blank>Source</a>"
 	          "</span></nav>\n",
-	          cg_esc(title), body_class);
+	          cg_esc(title), cg_esc(description), body_class);
 }
 
 static void page_end(cg_res *res) {
@@ -188,6 +194,9 @@ static void chapter_page(cg_req *req, cg_res *res) {
 	page_start(res,
 	           ch->label ? cg_sprintf("%s %s. %s · The cgull Book", kind, ch->label, ch->title)
 	                     : cg_sprintf("%s · The cgull Book", ch->title),
+	           ch->label ? cg_sprintf("%s %s of The cgull Book, the manual for cgull: %s.", kind,
+	                                  ch->label, ch->title)
+	                     : "The index of The cgull Book: every function, macro and topic.",
 	           "chapter");
 	cg_puts(res, "<main class=sheet>\n");
 	if (ch->label)
@@ -253,7 +262,7 @@ static void contents(cg_res *res) {
 }
 
 static void cover(cg_req *req, cg_res *res) {
-	page_start(res, "The cgull Book: Cloudflare Workers in C", "front");
+	page_start(res, "The cgull Book: Cloudflare Workers in C", DESCRIPTION, "front");
 	cg_printf(res,
 	          "<header class=cover>\n"
 	          "<h1 class=hidden>The C Gull Programming System</h1>\n"
@@ -367,7 +376,7 @@ static bool contains(const char *hay, size_t hay_len, const char *needle) {
 static void search(cg_req *req, cg_res *res) {
 	const char *q = cg_query(req, "q");
 	if (!q) q = "";
-	page_start(res, cg_sprintf("Search: %s · The cgull Book", q), "chapter");
+	page_start(res, cg_sprintf("Search: %s · The cgull Book", q), DESCRIPTION, "chapter");
 	cg_printf(res,
 	          "<main class=sheet>\n<header class=running><span></span><span>SEARCH</span>"
 	          "<span class=folio></span></header>\n<h1 class=chapter>Search</h1>\n"
@@ -421,7 +430,7 @@ static void start_md(cg_req *req, cg_res *res) {
 // --- Errors and middleware ---------------------------------------------------
 
 static void errata_page(cg_req *req, cg_res *res) {
-	page_start(res, "Errata · The cgull Book", "chapter");
+	page_start(res, "Errata · The cgull Book", DESCRIPTION, "chapter");
 	cg_printf(res,
 	          "<main class=sheet>\n<header class=running><span></span><span>ERRATA</span>"
 	          "<span class=folio>404</span></header>\n<h1 class=chapter>Errata</h1>\n"
