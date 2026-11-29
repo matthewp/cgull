@@ -45,7 +45,7 @@ you seldom need to.</p>
 <code>package.json</code> (Section 2.7):</p>
 
 <pre>--target=wasm32-wasip1 -std=c17 -Wall -Wextra -Wno-unused-parameter
--DCGULL_VERSION="0.1.0" -I<i>runtime</i> -Isrc -O2 -Wl,--strip-all</pre>
+-DCGULL_VERSION="0.2.0" -I<i>runtime</i> -Isrc -O2 -Wl,--strip-all</pre>
 
 <p><code>-Isrc</code> means headers in <code>src/</code> can be included
 with <code>#include "name.h"</code> from anywhere in the tree. Unused
@@ -168,7 +168,7 @@ disagree. This book uses <code>-std=c23</code>, for <code>#embed</code>.
 are used for native builds.</p>
 
 <p>The runtime defines <code>CGULL_VERSION</code>, a string such as
-<code>"0.1.0"</code>, for programs that want to show it.</p>
+<code>"0.2.0"</code>, for programs that want to show it.</p>
 
 <p class=exercise>Run your program with <code>cgull run --native</code>,
 then with plain <code>cgull run</code>. Is the output the same? Should it

@@ -20,7 +20,8 @@ import text_routing from "../../docs/src/pages/routing.html";
 import text_start from "../../docs/src/pages/start.md";
 import text_tutorial from "../../docs/src/pages/tutorial.html";
 
-const CGULL_VERSION = "0.1.0";
+import pkg from "../../package.json";
+const CGULL_VERSION = pkg.version;
 const STYLE_VERSION = "10";
 const SOURCE_URL = "https://github.com/matthewp/cgull";
 const AGENT_PROMPT =

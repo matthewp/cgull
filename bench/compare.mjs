@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { runCgi } from "../runtime/shim.js";
 
+execFileSync(process.execPath, ["js/extract-reference.mjs"], { stdio: "ignore" });
 const esbuild = new URL("../docs/node_modules/.bin/esbuild", import.meta.url).pathname;
 execFileSync(esbuild, ["js/worker.js", "--bundle", "--format=esm", "--platform=neutral",
 	"--loader:.html=text", "--loader:.md=text", "--outfile=js/dist/worker.mjs", "--log-level=warning"]);
