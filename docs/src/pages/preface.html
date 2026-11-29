@@ -1,24 +1,24 @@
-<p>cworker is a way to write Cloudflare Workers in C. You write an ordinary
-C program that registers a few routes and handles requests; cworker
+<p>cgull is a way to write Cloudflare Workers in C. You write an ordinary
+C program that registers a few routes and handles requests; cgull
 compiles it to WebAssembly and wraps it in the few lines of JavaScript a
 Worker needs. You don't write the JavaScript, and you need not know it is
 there.</p>
 
 <p>Here is a complete program:</p>
 
-<pre>#include <cworker.h>
+<pre>#include <cgull.h>
 
-static void hello(cw_req *req, cw_res *res)
+static void hello(cg_req *req, cg_res *res)
 {
-    const char *name = cw_param(req, "name");
+    const char *name = cg_param(req, "name");
 
-    cw_printf(res, "<h1>Hello, %s!</h1>", cw_esc(name));
+    cg_printf(res, "<h1>Hello, %s!</h1>", cg_esc(name));
 }
 
 int main(void)
 {
-    cw_get("/hello/:name", hello);
-    return cw_run();
+    cg_get("/hello/:name", hello);
+    return cg_run();
 }</pre>
 
 <p>Deployed, it answers <code>/hello/world</code> with a greeting, from
@@ -35,15 +35,19 @@ the visitor sees a 500. And the program is, underneath, a plain CGI
 program of the kind written in the 1990s, so it builds natively too and
 can be run under gdb or the sanitizers.</p>
 
+<p>The name is a C program that lives at the edge, like the bird; the
+<i>cg</i> of its prefix, as in <code>cg_get</code>, is for CGI, which is
+what it is underneath. Say it "seagull".</p>
+
 <p>This book is in the spirit of the one whose cover it borrows. Chapter 1
 is a tutorial that gets a Worker running and deployed. Chapter 2 covers the
-<code>cworker</code> command. Chapters 3 to 7 take the library a topic at a
+<code>cgull</code> command. Chapters 3 to 7 take the library a topic at a
 time: routing, requests, responses, memory, and what the program can see
 of its surroundings. Chapter 8 explains how it all works, which is short,
 because there isn't much of it. Appendix A is the reference manual, with
-every name in <code>&lt;cworker.h&gt;</code>.</p>
+every name in <code>&lt;cgull.h&gt;</code>.</p>
 
-<p>The book is itself a cworker program. Its chapters are HTML files
+<p>The book is itself a cgull program. Its chapters are HTML files
 compiled into the program with C23's <code>#embed</code>; the C code
 numbers the sections, works out the page numbers in the contents and the
 index, links every function name to its entry in the reference manual, and

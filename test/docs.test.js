@@ -1,5 +1,5 @@
-// The docs site is a cworker program too. Build it, check every page
-// answers, and check Appendix A documents every name in cworker.h.
+// The docs site is a cgull program too. Build it, check every page
+// answers, and check Appendix A documents every name in cgull.h.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -20,7 +20,7 @@ const get = async (p) => {
 };
 
 before(() => {
-	const r = spawnSync(process.execPath, [path.join(root, "bin", "cworker.js"), "build"], {
+	const r = spawnSync(process.execPath, [path.join(root, "bin", "cgull.js"), "build"], {
 		cwd: docs,
 		encoding: "utf8",
 	});
@@ -28,15 +28,15 @@ before(() => {
 	wasm = new WebAssembly.Module(fs.readFileSync(path.join(docs, "build", "app.wasm")));
 });
 
-test("every name in cworker.h is in Appendix A", async () => {
-	const header = fs.readFileSync(path.join(root, "runtime", "cworker.h"), "utf8");
+test("every name in cgull.h is in Appendix A", async () => {
+	const header = fs.readFileSync(path.join(root, "runtime", "cgull.h"), "utf8");
 	const names = new Set([
-		...header.matchAll(/\b(cw_\w+)\s*\(/g),
-		...header.matchAll(/#define\s+(cw_\w+|CWORKER_\w+)/g),
-		...header.matchAll(/typedef\s+[^;]*?\b(cw_\w+)\s*;/g),
-		...header.matchAll(/\(\*(cw_\w+)\)/g),
+		...header.matchAll(/\b(cg_\w+)\s*\(/g),
+		...header.matchAll(/#define\s+(cg_\w+|CGULL_\w+)/g),
+		...header.matchAll(/typedef\s+[^;]*?\b(cg_\w+)\s*;/g),
+		...header.matchAll(/\(\*(cg_\w+)\)/g),
 	].map((m) => m[1]));
-	names.delete("CWORKER_H");
+	names.delete("CGULL_H");
 	assert.ok(names.size > 30, `only found ${names.size} names`);
 	const { text } = await get("/reference");
 	const missing = [...names].filter((n) => !text.includes(`<dt id="${n}">`));
@@ -65,8 +65,8 @@ test("cross-links point at real entries", async () => {
 });
 
 test("search, errata and tidy paths", async () => {
-	const s = await get("/search?q=cw_set_cookie");
-	assert.match(s.text, /href="\/reference#cw_set_cookie"/);
+	const s = await get("/search?q=cg_set_cookie");
+	assert.match(s.text, /href="\/reference#cg_set_cookie"/);
 	assert.match(s.text, /5\.5 Cookies/);
 	const none = await get("/search?q=" + encodeURIComponent("<zzz>"));
 	assert.match(none.text, /&ldquo;&lt;zzz&gt;&rdquo;/);

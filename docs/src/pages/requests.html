@@ -2,41 +2,41 @@
 argument of every handler. The functions in this chapter return strings
 that last until the request ends. They return <code>NULL</code> when what
 was asked for isn't there, so check before using a result, or pass it
-straight to <code>cw_esc</code> and its relatives, which treat
+straight to <code>cg_esc</code> and its relatives, which treat
 <code>NULL</code> as an empty string.</p>
 
 <h2>Method and Path</h2>
 
-<p><code>cw_method</code> gives the method, in capitals, and
-<code>cw_path</code> the path, without the query string and with any
+<p><code>cg_method</code> gives the method, in capitals, and
+<code>cg_path</code> the path, without the query string and with any
 percent-encoding decoded:</p>
 
 <pre>/* GET /notes/caf%C3%A9?sort=date */
-cw_method(req)   /* "GET" */
-cw_path(req)     /* "/notes/café" */</pre>
+cg_method(req)   /* "GET" */
+cg_path(req)     /* "/notes/café" */</pre>
 
 <p>Routes are matched against the path as it was sent, before decoding,
 which is why a <code>%2F</code> in it doesn't split a segment. Read the
-parts of the path that matter with <code>cw_param</code> (Section 3.2)
-rather than taking <code>cw_path</code> apart.</p>
+parts of the path that matter with <code>cg_param</code> (Section 3.2)
+rather than taking <code>cg_path</code> apart.</p>
 
 <h2>The Query String</h2>
 
-<p><code>cw_query</code> gives the value of one parameter of the query
+<p><code>cg_query</code> gives the value of one parameter of the query
 string, decoded: <code>%XX</code> becomes the byte it stands for, and
 <code>+</code> becomes a space, as browsers send it from forms.</p>
 
 <pre>/* GET /search?q=c+programming&page=2&exact */
-cw_query(req, "q")      /* "c programming" */
-cw_query(req, "page")   /* "2" */
-cw_query(req, "exact")  /* "" */
-cw_query(req, "sort")   /* NULL */</pre>
+cg_query(req, "q")      /* "c programming" */
+cg_query(req, "page")   /* "2" */
+cg_query(req, "exact")  /* "" */
+cg_query(req, "sort")   /* NULL */</pre>
 
 <p>If a name appears more than once, the first value is returned. Numbers
 arrive as strings; convert them with <code>strtol</code> or
 <code>atoi</code>, remembering that the visitor can type anything:</p>
 
-<pre>const char *p = cw_query(req, "page");
+<pre>const char *p = cg_query(req, "page");
 long page = p ? strtol(p, NULL, 10) : 1;
 
 if (page < 1)
@@ -44,12 +44,12 @@ if (page < 1)
 
 <h2>Headers</h2>
 
-<p><code>cw_header</code> gives the value of a request header. Header names
+<p><code>cg_header</code> gives the value of a request header. Header names
 are not case-sensitive, so <code>"User-Agent"</code> and
 <code>"user-agent"</code> are the same:</p>
 
-<pre>const char *agent = cw_header(req, "User-Agent");
-const char *lang = cw_header(req, "Accept-Language");</pre>
+<pre>const char *agent = cg_header(req, "User-Agent");
+const char *lang = cg_header(req, "Accept-Language");</pre>
 
 <p>A header sent more than once arrives as one, its values joined by
 <code>", "</code>. Cloudflare adds headers of its own; among the useful ones
@@ -58,10 +58,10 @@ are <code>CF-Connecting-IP</code>, the visitor's address, and
 
 <h2>Cookies</h2>
 
-<p><code>cw_cookie</code> picks one cookie out of the <code>Cookie</code>
+<p><code>cg_cookie</code> picks one cookie out of the <code>Cookie</code>
 header and decodes it:</p>
 
-<pre>const char *theme = cw_cookie(req, "theme");
+<pre>const char *theme = cg_cookie(req, "theme");
 
 if (theme == NULL)
     theme = "light";</pre>
@@ -72,34 +72,34 @@ if (theme == NULL)
 
 <p>A form posted from a page, with <code>&lt;form method=post&gt;</code>,
 arrives as an <code>application/x-www-form-urlencoded</code> body, and
-<code>cw_form</code> reads its fields as <code>cw_query</code> reads the
+<code>cg_form</code> reads its fields as <code>cg_query</code> reads the
 query string:</p>
 
-<pre>const char *title = cw_form(req, "title");
-const char *body = cw_form(req, "body");
+<pre>const char *title = cg_form(req, "title");
+const char *body = cg_form(req, "body");
 
 if (title == NULL || *title == '\0') {
-    cw_html(res, 422, "<p>A note needs a title.</p>");
+    cg_html(res, 422, "<p>A note needs a title.</p>");
     return;
 }</pre>
 
-<p><code>cw_form</code> returns <code>NULL</code> for a body of any other
+<p><code>cg_form</code> returns <code>NULL</code> for a body of any other
 type. Forms that upload files are sent as
-<code>multipart/form-data</code>, which cworker does not yet take apart.</p>
+<code>multipart/form-data</code>, which cgull does not yet take apart.</p>
 
-<p>For anything else, <code>cw_body</code> gives the body as it was sent,
+<p>For anything else, <code>cg_body</code> gives the body as it was sent,
 with its length:</p>
 
 <pre>size_t len;
-const char *body = cw_body(req, &len);
-const char *type = cw_header(req, "Content-Type");</pre>
+const char *body = cg_body(req, &len);
+const char *type = cg_header(req, "Content-Type");</pre>
 
 <p>A <code>'\0'</code> is added after the body, so a text body can be used
 as a string. A binary one may contain <code>'\0'</code> bytes of its own,
 so use <code>len</code> for it. The body can be read any number of times,
-and after <code>cw_form</code> too.</p>
+and after <code>cg_form</code> too.</p>
 
-<p>There is no JSON parser in cworker. A small one, such as cJSON or jsmn,
+<p>There is no JSON parser in cgull. A small one, such as cJSON or jsmn,
 can be dropped into <code>src/</code> and will be compiled with the rest.</p>
 
 <p class=exercise>Write a handler for <code>POST /count</code> that answers

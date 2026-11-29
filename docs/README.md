@@ -1,14 +1,14 @@
-# The cworker Book
+# The cgull Book
 
-The cworker documentation, written as a cworker program. The chapters are
+The cgull documentation, written as a cgull program. The chapters are
 HTML fragments in `src/pages/`, compiled in with `#embed`; `src/main.c`
 lays them out (contents, running heads, index, search) and
-`src/reference.c` is Appendix A, one entry per name in `cworker.h`.
+`src/reference.c` is Appendix A, one entry per name in `cgull.h`.
 `npm test` in the repo root checks that none is missing.
 
 ```sh
 npm install
-npx cworker run -i /routing
+npx cgull run -i /routing
 npm run dev
 npm run deploy
 ```

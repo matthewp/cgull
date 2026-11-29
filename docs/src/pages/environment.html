@@ -1,4 +1,4 @@
-<p>A cworker program is a WebAssembly module, running inside a Worker,
+<p>A cgull program is a WebAssembly module, running inside a Worker,
 and it can see only what the Worker passes in. This chapter covers what
 that is, and what isn't there.</p>
 
@@ -17,29 +17,29 @@ appear in a file:</p>
 
 <pre>$ npx wrangler secret put API_KEY</pre>
 
-<p>The program reads either kind with <code>cw_env</code>, which returns
+<p>The program reads either kind with <code>cg_env</code>, which returns
 <code>NULL</code> for a name that isn't set:</p>
 
-<pre>const char *site = cw_env("SITE_NAME");
-const char *size = cw_env("PAGE_SIZE");
+<pre>const char *site = cg_env("SITE_NAME");
+const char *size = cg_env("PAGE_SIZE");
 long page_size = size ? strtol(size, NULL, 10) : 20;</pre>
 
 <p>Variables reach the program as environment variables, so
 <code>getenv</code> works as well. Only strings are passed; bindings such
-as KV namespaces are left out. <code>cworker run</code> doesn't read
+as KV namespaces are left out. <code>cgull run</code> doesn't read
 <code>wrangler.jsonc</code>, so give it the variables a handler needs with
-<code>-e NAME=value</code>. For <code>cworker dev</code>, secrets can be
+<code>-e NAME=value</code>. For <code>cgull dev</code>, secrets can be
 put in a file named <code>.dev.vars</code>, as <code>API_KEY=...</code>
 lines, which should not be committed.</p>
 
 <h2>Logging</h2>
 
-<p><code>cw_log</code> writes a line to the Worker's logs. It formats like
+<p><code>cg_log</code> writes a line to the Worker's logs. It formats like
 <code>printf</code> and adds the newline:</p>
 
-<pre>cw_log("signup from %s", cw_header(req, "CF-IPCountry"));</pre>
+<pre>cg_log("signup from %s", cg_header(req, "CF-IPCountry"));</pre>
 
-<p>Under <code>cworker dev</code> the lines appear in the terminal. For a
+<p>Under <code>cgull dev</code> the lines appear in the terminal. For a
 deployed Worker, <code>npx wrangler tail</code> shows them as requests
 arrive, and they can be kept with Workers Logs in the Cloudflare dashboard.
 Anything the program writes to standard error goes the same way, so
@@ -90,7 +90,7 @@ and <code>fork</code> and <code>exec</code> don't exist.</li>
 <li><b>Storage.</b> KV, D1 and R2 are not yet available from C.</li>
 </ul>
 
-<p>The network and storage are what cworker should do next; see Section
+<p>The network and storage are what cgull should do next; see Section
 8.5.</p>
 
 <p class=exercise>Show a different greeting depending on the time of day,

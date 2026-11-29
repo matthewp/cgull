@@ -12,9 +12,9 @@ import { cgiEnv, parseResponse, runCgi } from "../runtime/shim.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, "fixture");
-const cli = path.join(here, "..", "bin", "cworker.js");
+const cli = path.join(here, "..", "bin", "cgull.js");
 
-function cworker(...args) {
+function cgull(...args) {
 	const r = spawnSync(process.execPath, [cli, ...args], { cwd: fixture, encoding: "utf8" });
 	assert.equal(r.status, 0, r.stderr);
 	return r;
@@ -37,8 +37,8 @@ const runners = {
 };
 
 before(() => {
-	cworker("build", "--native");
-	cworker("build");
+	cgull("build", "--native");
+	cgull("build");
 	wasm = new WebAssembly.Module(fs.readFileSync(path.join(fixture, "build", "app.wasm")));
 });
 

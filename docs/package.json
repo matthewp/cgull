@@ -1,17 +1,17 @@
 {
-	"name": "cworker-docs",
+	"name": "cgull-docs",
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "cworker build",
-		"dev": "cworker dev",
-		"deploy": "cworker deploy"
+		"build": "cgull build",
+		"dev": "cgull dev",
+		"deploy": "cgull deploy"
 	},
-	"cworker": {
+	"cgull": {
 		"cflags": ["-std=c23"]
 	},
 	"devDependencies": {
-		"cworker": "file:..",
+		"cgull": "file:..",
 		"wrangler": "^4.169.0"
 	}
 }

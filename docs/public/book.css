@@ -1,4 +1,4 @@
-/* The cworker Book: a 1980s C textbook, more or less. */
+/* The cgull Book: a 1980s C textbook, more or less. */
 
 @font-face { font-family: "Tinos"; src: url(/fonts/tinos-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Tinos"; src: url(/fonts/tinos-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
@@ -301,6 +301,17 @@ ul.results span { color: var(--muted); font-size: 0.85em; margin-left: 0.5em; }
 	transform: rotate(12deg);
 }
 .cover-stamp small { font: italic 400 3cqi/1.2 var(--serif); }
+.cover-gulls {
+	position: absolute;
+	top: 15%;
+	right: 8%;
+	width: 36cqi;
+	fill: none;
+	stroke: var(--ink);
+	stroke-width: 2.6;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
 .cover-foot { margin-top: auto; }
 .cover-authors {
 	font: 700 3.6cqi/1.2 var(--serif);

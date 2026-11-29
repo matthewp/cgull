@@ -1,9 +1,9 @@
-// The cworker runtime: CGI in, router, CGI out. See cworker.h.
+// The cgull runtime: CGI in, router, CGI out. See cgull.h.
 //
 // Nothing is freed. A program handles one request and exits, and on
 // Workers the whole instance is thrown away afterwards.
 
-#include "cworker.h"
+#include "cgull.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@ typedef struct {
 	size_t len, cap;
 } pairs;
 
-struct cw_req {
+struct cg_req {
 	const char *method;
 	const char *raw_path;  // as sent, still percent-encoded
 	bool path_encoded;     // false if we only had the decoded PATH_INFO
@@ -35,7 +35,7 @@ struct cw_req {
 	size_t body_len;
 };
 
-struct cw_res {
+struct cg_res {
 	int status;
 	pairs headers;
 	char *buf;
@@ -45,19 +45,19 @@ struct cw_res {
 typedef struct {
 	const char *method;
 	const char *pattern;
-	cw_handler handler;
+	cg_handler handler;
 } route;
 
 static route *routes;
 static size_t routes_len, routes_cap;
-static cw_middleware *middleware;
+static cg_middleware *middleware;
 static size_t middleware_len, middleware_cap;
-static cw_handler not_found_handler;
+static cg_handler not_found_handler;
 
 static void *xrealloc(void *p, size_t size) {
 	p = realloc(p, size);
 	if (!p) {
-		fputs("cworker: out of memory\n", stderr);
+		fputs("cgull: out of memory\n", stderr);
 		abort();
 	}
 	return p;
@@ -135,22 +135,22 @@ static void parse_pairs(pairs *out, const char *s, char sep, bool plus_is_space)
 
 // --- Routing ---------------------------------------------------------------
 
-void cw_route(const char *method, const char *pattern, cw_handler handler) {
+void cg_route(const char *method, const char *pattern, cg_handler handler) {
 	GROW(routes, routes_len, routes_cap);
 	routes[routes_len++] = (route){method, pattern, handler};
 }
 
-void cw_use(cw_middleware fn) {
+void cg_use(cg_middleware fn) {
 	GROW(middleware, middleware_len, middleware_cap);
 	middleware[middleware_len++] = fn;
 }
 
-void cw_not_found(cw_handler handler) {
+void cg_not_found(cg_handler handler) {
 	not_found_handler = handler;
 }
 
 // Matches path against pattern, adding any :params to req->params.
-static bool match(cw_req *req, const char *pattern, const char *path) {
+static bool match(cg_req *req, const char *pattern, const char *path) {
 	if (*pattern != '/' || *path != '/') return false;
 	const char *p = pattern + 1, *s = path + 1;
 	for (;;) {
@@ -185,16 +185,16 @@ static bool method_matches(const char *route_method, const char *method) {
 
 // --- Request ---------------------------------------------------------------
 
-const char *cw_method(cw_req *req) { return req->method; }
-const char *cw_path(cw_req *req) { return req->path; }
-const char *cw_param(cw_req *req, const char *name) { return pairs_get(&req->params, name); }
-const char *cw_query(cw_req *req, const char *name) { return pairs_get(&req->query, name); }
+const char *cg_method(cg_req *req) { return req->method; }
+const char *cg_path(cg_req *req) { return req->path; }
+const char *cg_param(cg_req *req, const char *name) { return pairs_get(&req->params, name); }
+const char *cg_query(cg_req *req, const char *name) { return pairs_get(&req->query, name); }
 
-const char *cw_env(const char *name) {
+const char *cg_env(const char *name) {
 	return getenv(name);
 }
 
-const char *cw_header(cw_req *req, const char *name) {
+const char *cg_header(cg_req *req, const char *name) {
 	(void)req;
 	if (strcasecmp(name, "content-type") == 0) return getenv("CONTENT_TYPE");
 	if (strcasecmp(name, "content-length") == 0) return getenv("CONTENT_LENGTH");
@@ -207,7 +207,7 @@ const char *cw_header(cw_req *req, const char *name) {
 	return getenv(key);
 }
 
-const char *cw_cookie(cw_req *req, const char *name) {
+const char *cg_cookie(cg_req *req, const char *name) {
 	if (!req->cookies_parsed) {
 		parse_pairs(&req->cookies, getenv("HTTP_COOKIE"), ';', false);
 		req->cookies_parsed = true;
@@ -215,7 +215,7 @@ const char *cw_cookie(cw_req *req, const char *name) {
 	return pairs_get(&req->cookies, name);
 }
 
-const char *cw_body(cw_req *req, size_t *len) {
+const char *cg_body(cg_req *req, size_t *len) {
 	if (!req->body_read) {
 		req->body_read = true;
 		const char *cl = getenv("CONTENT_LENGTH");
@@ -232,20 +232,20 @@ const char *cw_body(cw_req *req, size_t *len) {
 	return req->body;
 }
 
-const char *cw_form(cw_req *req, const char *name) {
+const char *cg_form(cg_req *req, const char *name) {
 	if (!req->form_parsed) {
 		req->form_parsed = true;
 		const char *type = getenv("CONTENT_TYPE");
 		const char *form = "application/x-www-form-urlencoded";
 		if (type && strncasecmp(type, form, strlen(form)) == 0)
-			parse_pairs(&req->form, cw_body(req, NULL), '&', true);
+			parse_pairs(&req->form, cg_body(req, NULL), '&', true);
 	}
 	return pairs_get(&req->form, name);
 }
 
 // --- Response --------------------------------------------------------------
 
-void cw_status(cw_res *res, int status) {
+void cg_status(cg_res *res, int status) {
 	res->status = status;
 }
 
@@ -257,26 +257,26 @@ static char *header_safe(const char *s) {
 	return d;
 }
 
-void cw_add_header(cw_res *res, const char *name, const char *value) {
+void cg_add_header(cg_res *res, const char *name, const char *value) {
 	pairs_add(&res->headers, header_safe(name), header_safe(value ? value : ""));
 }
 
-void cw_set_header(cw_res *res, const char *name, const char *value) {
+void cg_set_header(cg_res *res, const char *name, const char *value) {
 	size_t kept = 0;
 	for (size_t i = 0; i < res->headers.len; i++)
 		if (strcasecmp(res->headers.items[i].name, name) != 0)
 			res->headers.items[kept++] = res->headers.items[i];
 	res->headers.len = kept;
-	cw_add_header(res, name, value);
+	cg_add_header(res, name, value);
 }
 
-void cw_set_cookie(cw_res *res, const char *name, const char *value, const char *attrs) {
-	cw_add_header(res, "Set-Cookie",
-	              attrs && *attrs ? cw_sprintf("%s=%s; %s", name, value, attrs)
-	                              : cw_sprintf("%s=%s", name, value));
+void cg_set_cookie(cg_res *res, const char *name, const char *value, const char *attrs) {
+	cg_add_header(res, "Set-Cookie",
+	              attrs && *attrs ? cg_sprintf("%s=%s; %s", name, value, attrs)
+	                              : cg_sprintf("%s=%s", name, value));
 }
 
-void cw_write(cw_res *res, const void *data, size_t len) {
+void cg_write(cg_res *res, const void *data, size_t len) {
 	if (res->len + len > res->cap) {
 		while (res->len + len > res->cap) res->cap = res->cap ? res->cap * 2 : 4096;
 		res->buf = xrealloc(res->buf, res->cap);
@@ -285,11 +285,11 @@ void cw_write(cw_res *res, const void *data, size_t len) {
 	res->len += len;
 }
 
-void cw_puts(cw_res *res, const char *s) {
-	cw_write(res, s, strlen(s));
+void cg_puts(cg_res *res, const char *s) {
+	cg_write(res, s, strlen(s));
 }
 
-void cw_vprintf(cw_res *res, const char *fmt, va_list ap) {
+void cg_vprintf(cg_res *res, const char *fmt, va_list ap) {
 	va_list ap2;
 	va_copy(ap2, ap);
 	int n = vsnprintf(NULL, 0, fmt, ap2);
@@ -303,34 +303,34 @@ void cw_vprintf(cw_res *res, const char *fmt, va_list ap) {
 	res->len += (size_t)n;
 }
 
-void cw_printf(cw_res *res, const char *fmt, ...) {
+void cg_printf(cg_res *res, const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
-	cw_vprintf(res, fmt, ap);
+	cg_vprintf(res, fmt, ap);
 	va_end(ap);
 }
 
-static void respond(cw_res *res, int status, const char *type, const char *s) {
-	cw_status(res, status);
-	cw_set_header(res, "Content-Type", type);
-	if (s) cw_puts(res, s);
+static void respond(cg_res *res, int status, const char *type, const char *s) {
+	cg_status(res, status);
+	cg_set_header(res, "Content-Type", type);
+	if (s) cg_puts(res, s);
 }
 
-void cw_text(cw_res *res, int status, const char *s) {
+void cg_text(cg_res *res, int status, const char *s) {
 	respond(res, status, "text/plain; charset=utf-8", s);
 }
 
-void cw_html(cw_res *res, int status, const char *s) {
+void cg_html(cg_res *res, int status, const char *s) {
 	respond(res, status, "text/html; charset=utf-8", s);
 }
 
-void cw_json(cw_res *res, int status, const char *json) {
+void cg_json(cg_res *res, int status, const char *json) {
 	respond(res, status, "application/json", json);
 }
 
-void cw_redirect(cw_res *res, int status, const char *location) {
-	cw_status(res, status);
-	cw_set_header(res, "Location", location);
+void cg_redirect(cg_res *res, int status, const char *location) {
+	cg_status(res, status);
+	cg_set_header(res, "Location", location);
 }
 
 // --- Strings ---------------------------------------------------------------
@@ -350,7 +350,7 @@ static void sb_add(strbuf *b, const char *s, size_t n) {
 	b->s[b->len] = 0;
 }
 
-char *cw_esc(const char *s) {
+char *cg_esc(const char *s) {
 	strbuf b = {0};
 	sb_add(&b, "", 0);
 	for (; s && *s; s++) {
@@ -366,7 +366,7 @@ char *cw_esc(const char *s) {
 	return b.s;
 }
 
-char *cw_json_str(const char *s) {
+char *cg_json_str(const char *s) {
 	strbuf b = {0};
 	sb_add(&b, "\"", 1);
 	for (; s && *s; s++) {
@@ -391,7 +391,7 @@ char *cw_json_str(const char *s) {
 	return b.s;
 }
 
-char *cw_url_encode(const char *s) {
+char *cg_url_encode(const char *s) {
 	static const char hex[] = "0123456789ABCDEF";
 	strbuf b = {0};
 	sb_add(&b, "", 0);
@@ -407,7 +407,7 @@ char *cw_url_encode(const char *s) {
 	return b.s;
 }
 
-char *cw_sprintf(const char *fmt, ...) {
+char *cg_sprintf(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
 	int n = vsnprintf(NULL, 0, fmt, ap);
@@ -419,7 +419,7 @@ char *cw_sprintf(const char *fmt, ...) {
 	return s;
 }
 
-void cw_log(const char *fmt, ...) {
+void cg_log(const char *fmt, ...) {
 	va_list ap;
 	va_start(ap, fmt);
 	vfprintf(stderr, fmt, ap);
@@ -454,7 +454,7 @@ static const char *reason(int status) {
 	}
 }
 
-static void read_request(cw_req *req) {
+static void read_request(cg_req *req) {
 	const char *method = getenv("REQUEST_METHOD");
 	req->method = method && *method ? method : "GET";
 
@@ -474,11 +474,11 @@ static void read_request(cw_req *req) {
 	parse_pairs(&req->query, getenv("QUERY_STRING"), '&', true);
 }
 
-static void default_not_found(cw_req *req, cw_res *res) {
-	cw_text(res, 404, cw_sprintf("Not found: %s\n", req->path));
+static void default_not_found(cg_req *req, cg_res *res) {
+	cg_text(res, 404, cg_sprintf("Not found: %s\n", req->path));
 }
 
-static void write_response(cw_req *req, cw_res *res) {
+static void write_response(cg_req *req, cg_res *res) {
 	printf("Status: %d %s\r\n", res->status, reason(res->status));
 	bool typed = false;
 	for (size_t i = 0; i < res->headers.len; i++) {
@@ -492,12 +492,12 @@ static void write_response(cw_req *req, cw_res *res) {
 	fflush(stdout);
 }
 
-int cw_run(void) {
-	static cw_req req;
-	static cw_res res = {.status = 200};
+int cg_run(void) {
+	static cg_req req;
+	static cg_res res = {.status = 200};
 	read_request(&req);
 
-	cw_handler handler = NULL;
+	cg_handler handler = NULL;
 	strbuf allow = {0};
 	for (size_t i = 0; i < routes_len && !handler; i++) {
 		req.params.len = 0;
@@ -517,8 +517,8 @@ int cw_run(void) {
 	if (handler) {
 		handler(&req, &res);
 	} else if (allow.len) {
-		cw_set_header(&res, "Allow", allow.s);
-		cw_text(&res, 405, "Method not allowed\n");
+		cg_set_header(&res, "Allow", allow.s);
+		cg_text(&res, 405, "Method not allowed\n");
 	} else {
 		res.status = 404;
 		(not_found_handler ? not_found_handler : default_not_found)(&req, &res);

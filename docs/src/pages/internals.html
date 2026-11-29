@@ -1,4 +1,4 @@
-<p>There is less to cworker than the earlier chapters might suggest: a C
+<p>There is less to cgull than the earlier chapters might suggest: a C
 file of about five hundred lines, a JavaScript file of about two hundred,
 and a command that runs the compiler. This chapter describes how they
 fit together, for the curious and for anyone who wants to change them.</p>
@@ -22,7 +22,7 @@ int main(void)
     return 0;
 }</pre>
 
-<p>A cworker program is a CGI program. <code>cw_run</code> reads the
+<p>A cgull program is a CGI program. <code>cg_run</code> reads the
 request from the environment, finds the handler, and at the end writes
 the response to standard output, CGI-style, with a <code>Status:</code>
 line first. The library is a convenient way to write such a program;
@@ -52,7 +52,7 @@ with the Worker's string variables and secrets:</p>
 <tr><td><code>HTTPS</code></td><td><code>on</code> or <code>off</code></td></tr>
 <tr><td><code>SERVER_PROTOCOL</code></td><td><code>HTTP/1.1</code></td></tr>
 <tr><td><code>GATEWAY_INTERFACE</code></td><td><code>CGI/1.1</code></td></tr>
-<tr><td><code>SERVER_SOFTWARE</code></td><td><code>cworker</code></td></tr>
+<tr><td><code>SERVER_SOFTWARE</code></td><td><code>cgull</code></td></tr>
 </table>
 
 <p>If a Worker variable has the same name as one of these, the request's
@@ -92,7 +92,7 @@ passes each request, and the Worker's string variables, to the shim.</p>
 <h2>Native Builds</h2>
 
 <p>Because the program is plain CGI, it doesn't need the shim at all.
-<code>cworker build --native</code> compiles it for the machine you're on,
+<code>cgull build --native</code> compiles it for the machine you're on,
 as <code>build/app</code>, and that program runs under any web server that
 speaks CGI, or on its own:</p>
 
@@ -106,25 +106,25 @@ Content-Type: text/html; charset=utf-8
 be built with the sanitizers, which catch out-of-bounds accesses and
 undefined behaviour that WebAssembly would let pass:</p>
 
-<pre>"cworker": { "cflags": ["-fsanitize=address,undefined", "-g"] }</pre>
+<pre>"cgull": { "cflags": ["-fsanitize=address,undefined", "-g"] }</pre>
 
 <p>Remove the sanitizer flags again before deploying, since wasi-sdk does
-not support them. <code>cworker run --native</code> sends a request to the
+not support them. <code>cgull run --native</code> sends a request to the
 native program through the same code that parses the WebAssembly one's
-output, so the two can be compared. cworker's own tests do exactly that,
+output, so the two can be compared. cgull's own tests do exactly that,
 running every case both ways.</p>
 
 <h2>What Comes Next</h2>
 
-<p>A cworker program can't yet make requests of its own, or use
+<p>A cgull program can't yet make requests of its own, or use
 Cloudflare's storage. Both need the program to wait for JavaScript
 promises, and WebAssembly can now do that: JavaScript Promise Integration,
 <code>WebAssembly.Suspending</code>, lets a call from WebAssembly suspend
 the instance until a promise settles, and Workers support it. The plan is
 for calls like these to look as ordinary as everything else:</p>
 
-<pre>const char *page = cw_fetch("https://example.com/");
-const char *name = cw_kv_get("USERS", id);</pre>
+<pre>const char *page = cg_fetch("https://example.com/");
+const char *name = cg_kv_get("USERS", id);</pre>
 
 <p>Responses may also be streamed one day, rather than kept until the
 handler returns, and forms with file uploads parsed.</p>

@@ -1,11 +1,11 @@
 {
-	"name": "cworker",
+	"name": "cgull",
 	"version": "0.1.0",
 	"description": "Write Cloudflare Workers in C",
 	"type": "module",
 	"license": "MIT",
 	"bin": {
-		"cworker": "bin/cworker.js"
+		"cgull": "bin/cgull.js"
 	},
 	"files": [
 		"bin",

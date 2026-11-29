@@ -3,12 +3,12 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "cworker build",
-		"dev": "cworker dev",
-		"deploy": "cworker deploy"
+		"build": "cgull build",
+		"dev": "cgull dev",
+		"deploy": "cgull deploy"
 	},
 	"devDependencies": {
-		"cworker": "{{CWORKER_DEP}}",
+		"cgull": "{{CGULL_DEP}}",
 		"wrangler": "^4.0.0"
 	}
 }

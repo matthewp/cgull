@@ -1,32 +1,32 @@
-<p>A cworker program says, before it does anything else, which functions
+<p>A cgull program says, before it does anything else, which functions
 handle which requests. This chapter is about how a request finds its
 handler.</p>
 
 <h2>Routes</h2>
 
-<p>A route is a method, a pattern, and a handler. <code>cw_route</code>
+<p>A route is a method, a pattern, and a handler. <code>cg_route</code>
 adds one:</p>
 
-<pre>cw_route("GET", "/books/:id", show_book);</pre>
+<pre>cg_route("GET", "/books/:id", show_book);</pre>
 
 <p>and there is a macro for each common method, which is how routes are
 usually written:</p>
 
-<pre>cw_get("/books", list_books);
-cw_post("/books", add_book);
-cw_get("/books/:id", show_book);
-cw_put("/books/:id", replace_book);
-cw_patch("/books/:id", update_book);
-cw_delete("/books/:id", remove_book);</pre>
+<pre>cg_get("/books", list_books);
+cg_post("/books", add_book);
+cg_get("/books/:id", show_book);
+cg_put("/books/:id", replace_book);
+cg_patch("/books/:id", update_book);
+cg_delete("/books/:id", remove_book);</pre>
 
 <p>All routes are added in <code>main</code> before it calls
-<code>cw_run</code>. When a request comes in, <code>cw_run</code> tries the
+<code>cg_run</code>. When a request comes in, <code>cg_run</code> tries the
 routes in the order they were added and calls the handler of the first one
 whose method and pattern both match. Order matters only when two patterns
 can match the same path; then put the more particular one first:</p>
 
-<pre>cw_get("/books/new", new_book_form);  /* first */
-cw_get("/books/:id", show_book);      /* also matches "new" */</pre>
+<pre>cg_get("/books/new", new_book_form);  /* first */
+cg_get("/books/:id", show_book);      /* also matches "new" */</pre>
 
 <h2>Patterns</h2>
 
@@ -37,10 +37,10 @@ the pattern matches in one of three ways.</p>
 <p>Plain text matches itself exactly, including case. A segment that
 begins with a colon, like <code>:id</code>, matches any one segment of the
 path that isn't empty; the handler gets what it matched from
-<code>cw_param</code>, decoded, so <code>%20</code> arrives as a space and
+<code>cg_param</code>, decoded, so <code>%20</code> arrives as a space and
 <code>%2F</code> as a slash that does not split the segment. A
 <code>*</code> as the last segment matches the rest of the path, slashes
-and all, and the handler gets it as <code>cw_param(req, "*")</code>.</p>
+and all, and the handler gets it as <code>cg_param(req, "*")</code>.</p>
 
 <table>
 <tr><th>Pattern</th><th>Path</th><th>Result</th></tr>
@@ -70,28 +70,28 @@ Only when no pattern matches at all is the response a 404.</p>
 
 <p>A GET route also answers HEAD requests. The handler runs as for a GET,
 and its headers are sent without the body. A route for HEAD itself, added
-with <code>cw_route("HEAD", ...)</code> before the GET, takes
+with <code>cg_route("HEAD", ...)</code> before the GET, takes
 precedence.</p>
 
-<p><code>cw_any</code> adds a route for every method, which is useful when
+<p><code>cg_any</code> adds a route for every method, which is useful when
 one handler does its own dispatching:</p>
 
-<pre>static void item(cw_req *req, cw_res *res)
+<pre>static void item(cg_req *req, cg_res *res)
 {
-    const char *m = cw_method(req);
+    const char *m = cg_method(req);
 
     if (strcmp(m, "GET") == 0)
         show_item(req, res);
     else if (strcmp(m, "DELETE") == 0)
         remove_item(req, res);
     else
-        cw_text(res, 405, "no\n");
+        cg_text(res, 405, "no\n");
 }
 
 int main(void)
 {
-    cw_any("/items/:id", item);
-    return cw_run();
+    cg_any("/items/:id", item);
+    return cg_run();
 }</pre>
 
 <h2>Middleware</h2>
@@ -101,64 +101,64 @@ does. It has the same arguments as a handler, but returns
 <code>bool</code>: <code>true</code> to let the request carry on,
 <code>false</code> to stop it there. When it stops a request, the response
 is whatever it has written, so it should write one. It is added with
-<code>cw_use</code>:</p>
+<code>cg_use</code>:</p>
 
-<pre>static bool require_key(cw_req *req, cw_res *res)
+<pre>static bool require_key(cg_req *req, cg_res *res)
 {
-    const char *key = cw_header(req, "x-api-key");
-    const char *want = cw_env("API_KEY");
+    const char *key = cg_header(req, "x-api-key");
+    const char *want = cg_env("API_KEY");
 
-    if (strncmp(cw_path(req), "/api/", 5) != 0)
+    if (strncmp(cg_path(req), "/api/", 5) != 0)
         return true;
     if (key != NULL && want != NULL && strcmp(key, want) == 0)
         return true;
-    cw_json(res, 401, "{\"error\":\"bad key\"}");
+    cg_json(res, 401, "{\"error\":\"bad key\"}");
     return false;
 }
 
 int main(void)
 {
-    cw_use(require_key);
-    cw_get("/api/books", list_books);
-    return cw_run();
+    cg_use(require_key);
+    cg_get("/api/books", list_books);
+    return cg_run();
 }</pre>
 
 <p>Middleware functions run in the order they were added, and every one
 runs for every request, even one that will get a 404 or a 405. The route
-has already been chosen, so <code>cw_param</code> works. Middleware can
+has already been chosen, so <code>cg_param</code> works. Middleware can
 also prepare the response rather than stop it: this book's own middleware
 sets a <code>Cache-Control</code> header on every page, and sends paths
 ending in a slash elsewhere:</p>
 
-<pre>static bool tidy(cw_req *req, cw_res *res)
+<pre>static bool tidy(cg_req *req, cg_res *res)
 {
-    const char *path = cw_path(req);
+    const char *path = cg_path(req);
     size_t len = strlen(path);
 
     if (len > 1 && path[len - 1] == '/') {
-        cw_redirect(res, 301, cw_sprintf("%.*s", (int)(len - 1), path));
+        cg_redirect(res, 301, cg_sprintf("%.*s", (int)(len - 1), path));
         return false;
     }
-    cw_set_header(res, "Cache-Control", "public, max-age=300");
+    cg_set_header(res, "Cache-Control", "public, max-age=300");
     return true;
 }</pre>
 
 <h2>Not Found</h2>
 
 <p>The default 404 page is a line of plain text. To have your own, pass a
-handler to <code>cw_not_found</code>:</p>
+handler to <code>cg_not_found</code>:</p>
 
-<pre>static void not_found(cw_req *req, cw_res *res)
+<pre>static void not_found(cg_req *req, cg_res *res)
 {
-    cw_html(res, 404, cw_sprintf("<h1>No page at %s</h1>",
-                                 cw_esc(cw_path(req))));
+    cg_html(res, 404, cg_sprintf("<h1>No page at %s</h1>",
+                                 cg_esc(cg_path(req))));
 }
 
 int main(void)
 {
-    cw_get("/", home);
-    cw_not_found(not_found);
-    return cw_run();
+    cg_get("/", home);
+    cg_not_found(not_found);
+    return cg_run();
 }</pre>
 
 <p>A handler may also decide for itself that there is nothing there. If
@@ -170,4 +170,4 @@ doesn't have; try <a href="/chapter-13">Chapter 13</a>.</p>
 answers with the number of segments in the rest of the path.</p>
 
 <p class=exercise>Write middleware that logs every request's method and
-path with <code>cw_log</code>, and lets it carry on.</p>
+path with <code>cg_log</code>, and lets it carry on.</p>

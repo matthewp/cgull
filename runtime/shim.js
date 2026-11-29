@@ -1,4 +1,4 @@
-// The cworker shim: runs a WASI (preview1) module as a CGI script. Each
+// The cgull shim: runs a WASI (preview1) module as a CGI script. Each
 // request gets a fresh instance, with the request as environment variables
 // and stdin; the response is parsed from stdout. Only the few WASI calls a
 // CGI program needs are real; anything else the module imports answers
@@ -30,13 +30,13 @@ export async function runCgi(module, request, vars = {}) {
 		result = run(module, env, body);
 	} catch (e) {
 		// A trap: abort(), a failed assert(), a bad memory access.
-		console.error(`cworker: the program crashed: ${e}`);
+		console.error(`cgull: the program crashed: ${e}`);
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
 	const { stdout, stderr, code } = result;
 	if (stderr.length) console.log(new TextDecoder().decode(stderr).trimEnd());
 	if (code !== 0) {
-		console.error(`cworker: the program exited with status ${code}`);
+		console.error(`cgull: the program exited with status ${code}`);
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
 	return parseResponse(stdout);
@@ -55,7 +55,7 @@ export function cgiEnv(request, contentLength) {
 	const env = {
 		GATEWAY_INTERFACE: "CGI/1.1",
 		SERVER_PROTOCOL: "HTTP/1.1",
-		SERVER_SOFTWARE: "cworker",
+		SERVER_SOFTWARE: "cgull",
 		SERVER_NAME: url.hostname,
 		SERVER_PORT: url.port || (url.protocol === "https:" ? "443" : "80"),
 		REQUEST_METHOD: request.method,
@@ -204,7 +204,7 @@ export function parseResponse(stdout) {
 		if (stdout[i + 1] === 13 && stdout[i + 2] === 10) { end = i; sep = 3; break; }
 	}
 	if (end < 0) {
-		console.error("cworker: the program wrote no header block");
+		console.error("cgull: the program wrote no header block");
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
 	const head = new TextDecoder().decode(stdout.subarray(0, end));

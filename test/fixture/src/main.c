@@ -1,118 +1,118 @@
-// Exercises the whole runtime API; see ../cworker.test.js.
-#include <cworker.h>
+// Exercises the whole runtime API; see ../cgull.test.js.
+#include <cgull.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "util.h"
 
-static void root(cw_req *req, cw_res *res) {
-	cw_puts(res, "root");
+static void root(cg_req *req, cg_res *res) {
+	cg_puts(res, "root");
 }
 
-static void user(cw_req *req, cw_res *res) {
-	cw_text(res, 200, cw_sprintf("user=%s post=%s", cw_param(req, "id"),
-	                             cw_param(req, "post") ? cw_param(req, "post") : "-"));
+static void user(cg_req *req, cg_res *res) {
+	cg_text(res, 200, cg_sprintf("user=%s post=%s", cg_param(req, "id"),
+	                             cg_param(req, "post") ? cg_param(req, "post") : "-"));
 }
 
-static void files(cw_req *req, cw_res *res) {
-	cw_text(res, 200, cw_sprintf("rest=[%s] path=[%s]", cw_param(req, "*"), cw_path(req)));
+static void files(cg_req *req, cg_res *res) {
+	cg_text(res, 200, cg_sprintf("rest=[%s] path=[%s]", cg_param(req, "*"), cg_path(req)));
 }
 
-static void query(cw_req *req, cw_res *res) {
-	const char *q = cw_query(req, "q");
-	cw_text(res, 200, cw_sprintf("q=%s missing=%s", q ? q : "(null)",
-	                             cw_query(req, "nope") ? "set" : "null"));
+static void query(cg_req *req, cg_res *res) {
+	const char *q = cg_query(req, "q");
+	cg_text(res, 200, cg_sprintf("q=%s missing=%s", q ? q : "(null)",
+	                             cg_query(req, "nope") ? "set" : "null"));
 }
 
-static void form(cw_req *req, cw_res *res) {
-	cw_json(res, 201, cw_sprintf("{\"a\":%s,\"b\":%s}", cw_json_str(cw_form(req, "a")),
-	                             cw_json_str(cw_form(req, "b"))));
+static void form(cg_req *req, cg_res *res) {
+	cg_json(res, 201, cg_sprintf("{\"a\":%s,\"b\":%s}", cg_json_str(cg_form(req, "a")),
+	                             cg_json_str(cg_form(req, "b"))));
 }
 
-static void echo(cw_req *req, cw_res *res) {
+static void echo(cg_req *req, cg_res *res) {
 	size_t len;
-	const char *body = cw_body(req, &len);
-	const char *type = cw_header(req, "content-type");
-	cw_set_header(res, "Content-Type", type ? type : "application/octet-stream");
-	cw_write(res, body, len);
+	const char *body = cg_body(req, &len);
+	const char *type = cg_header(req, "content-type");
+	cg_set_header(res, "Content-Type", type ? type : "application/octet-stream");
+	cg_write(res, body, len);
 }
 
-static void headers(cw_req *req, cw_res *res) {
-	cw_text(res, 200, cw_sprintf("x-thing=%s cookie=%s other=%s", cw_header(req, "X-Thing"),
-	                             cw_cookie(req, "session"), cw_cookie(req, "other")));
+static void headers(cg_req *req, cg_res *res) {
+	cg_text(res, 200, cg_sprintf("x-thing=%s cookie=%s other=%s", cg_header(req, "X-Thing"),
+	                             cg_cookie(req, "session"), cg_cookie(req, "other")));
 }
 
-static void cookies(cw_req *req, cw_res *res) {
-	cw_set_cookie(res, "a", "1", "Path=/; HttpOnly");
-	cw_set_cookie(res, "b", "2", NULL);
-	cw_set_header(res, "X-Replaced", "old");
-	cw_set_header(res, "x-replaced", "new");
-	cw_add_header(res, "X-Evil", cw_query(req, "v"));
-	cw_status(res, 204);
+static void cookies(cg_req *req, cg_res *res) {
+	cg_set_cookie(res, "a", "1", "Path=/; HttpOnly");
+	cg_set_cookie(res, "b", "2", NULL);
+	cg_set_header(res, "X-Replaced", "old");
+	cg_set_header(res, "x-replaced", "new");
+	cg_add_header(res, "X-Evil", cg_query(req, "v"));
+	cg_status(res, 204);
 }
 
-static void escape(cw_req *req, cw_res *res) {
-	cw_printf(res, "%s|%s|%s", cw_esc(cw_query(req, "s")), cw_json_str(cw_query(req, "s")),
-	          cw_url_encode(cw_query(req, "s")));
+static void escape(cg_req *req, cg_res *res) {
+	cg_printf(res, "%s|%s|%s", cg_esc(cg_query(req, "s")), cg_json_str(cg_query(req, "s")),
+	          cg_url_encode(cg_query(req, "s")));
 }
 
-static void env(cw_req *req, cw_res *res) {
-	const char *v = cw_env("GREETING");
-	cw_text(res, 200, cw_sprintf("%s %d %d", v ? v : "(null)", FIXTURE_FLAG, util_double(21)));
+static void env(cg_req *req, cg_res *res) {
+	const char *v = cg_env("GREETING");
+	cg_text(res, 200, cg_sprintf("%s %d %d", v ? v : "(null)", FIXTURE_FLAG, util_double(21)));
 }
 
-static void crash(cw_req *req, cw_res *res) {
+static void crash(cg_req *req, cg_res *res) {
 	abort();
 }
 
-static void bail(cw_req *req, cw_res *res) {
-	cw_log("bailing out");
+static void bail(cg_req *req, cg_res *res) {
+	cg_log("bailing out");
 	exit(3);
 }
 
-static void any(cw_req *req, cw_res *res) {
-	cw_text(res, 200, cw_method(req));
+static void any(cg_req *req, cg_res *res) {
+	cg_text(res, 200, cg_method(req));
 }
 
-static void big(cw_req *req, cw_res *res) {
-	int n = atoi(cw_query(req, "n"));
-	for (int i = 0; i < n; i++) cw_puts(res, "0123456789");
+static void big(cg_req *req, cg_res *res) {
+	int n = atoi(cg_query(req, "n"));
+	for (int i = 0; i < n; i++) cg_puts(res, "0123456789");
 }
 
-static bool guard(cw_req *req, cw_res *res) {
-	if (strncmp(cw_path(req), "/admin", 6) != 0) return true;
-	if (cw_header(req, "authorization")) return true;
-	cw_text(res, 401, "no\n");
+static bool guard(cg_req *req, cg_res *res) {
+	if (strncmp(cg_path(req), "/admin", 6) != 0) return true;
+	if (cg_header(req, "authorization")) return true;
+	cg_text(res, 401, "no\n");
 	return false;
 }
 
-static void admin(cw_req *req, cw_res *res) {
-	cw_text(res, 200, "admin");
+static void admin(cg_req *req, cg_res *res) {
+	cg_text(res, 200, "admin");
 }
 
-static void missing(cw_req *req, cw_res *res) {
-	cw_html(res, 404, cw_sprintf("<p>no %s</p>", cw_esc(cw_path(req))));
+static void missing(cg_req *req, cg_res *res) {
+	cg_html(res, 404, cg_sprintf("<p>no %s</p>", cg_esc(cg_path(req))));
 }
 
 int main(void) {
-	cw_use(guard);
-	cw_get("/", root);
-	cw_get("/users/:id", user);
-	cw_get("/users/:id/posts/:post", user);
-	cw_get("/files/*", files);
-	cw_get("/query", query);
-	cw_post("/form", form);
-	cw_post("/echo", echo);
-	cw_put("/echo", echo);
-	cw_get("/headers", headers);
-	cw_get("/cookies", cookies);
-	cw_get("/escape", escape);
-	cw_get("/env", env);
-	cw_get("/crash", crash);
-	cw_get("/bail", bail);
-	cw_any("/any", any);
-	cw_get("/big", big);
-	cw_get("/admin", admin);
-	cw_not_found(missing);
-	return cw_run();
+	cg_use(guard);
+	cg_get("/", root);
+	cg_get("/users/:id", user);
+	cg_get("/users/:id/posts/:post", user);
+	cg_get("/files/*", files);
+	cg_get("/query", query);
+	cg_post("/form", form);
+	cg_post("/echo", echo);
+	cg_put("/echo", echo);
+	cg_get("/headers", headers);
+	cg_get("/cookies", cookies);
+	cg_get("/escape", escape);
+	cg_get("/env", env);
+	cg_get("/crash", crash);
+	cg_get("/bail", bail);
+	cg_any("/any", any);
+	cg_get("/big", big);
+	cg_get("/admin", admin);
+	cg_not_found(missing);
+	return cg_run();
 }

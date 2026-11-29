@@ -3,7 +3,7 @@
 //
 //   <h2>Title</h2>        becomes a numbered section, "3.2 Title"
 //   <p class=exercise>    gets "Exercise 3-1." in front
-//   <code>cw_get</code>   links to cw_get in Appendix A
+//   <code>cg_get</code>   links to cg_get in Appendix A
 //   <pre>...</pre>        is escaped here, so code is written as code
 //                         (but <i> still marks a placeholder)
 
@@ -17,7 +17,7 @@ static bool starts(const char *s, const char *prefix) {
 
 // Escapes code for a <pre>, except <i> and </i>, which the text uses to
 // mark placeholders such as <i>dir</i>.
-static void write_escaped(cw_res *res, const char *s, size_t n) {
+static void write_escaped(cg_res *res, const char *s, size_t n) {
 	const char *run = s;
 	for (const char *c = s; c < s + n; c++) {
 		if (starts(c, "<i>") || starts(c, "</i>")) {
@@ -26,18 +26,18 @@ static void write_escaped(cw_res *res, const char *s, size_t n) {
 		}
 		const char *rep = *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : *c == '&' ? "&amp;" : NULL;
 		if (!rep) continue;
-		cw_write(res, run, (size_t)(c - run));
-		cw_puts(res, rep);
+		cg_write(res, run, (size_t)(c - run));
+		cg_puts(res, rep);
 		run = c + 1;
 	}
-	cw_write(res, run, (size_t)(s + n - run));
+	cg_write(res, run, (size_t)(s + n - run));
 }
 
-void render_text(cw_res *res, const chapter *ch, const char *html) {
+void render_text(cg_res *res, const chapter *ch, const char *html) {
 	int section = 0, exercise = 0;
 	const char *run = html;
 	const char *s = html;
-#define FLUSH() (cw_write(res, run, (size_t)(s - run)))
+#define FLUSH() (cg_write(res, run, (size_t)(s - run)))
 
 	while (*s) {
 		if (starts(s, "<pre")) {
@@ -45,22 +45,22 @@ void render_text(cw_res *res, const chapter *ch, const char *html) {
 			const char *close = strstr(s, "</pre>");
 			if (!open_end || !close) break;
 			FLUSH();
-			cw_write(res, s, (size_t)(open_end + 1 - s));
+			cg_write(res, s, (size_t)(open_end + 1 - s));
 			write_escaped(res, open_end + 1, (size_t)(close - open_end - 1));
-			cw_puts(res, "</pre>");
+			cg_puts(res, "</pre>");
 			s = run = close + 6;
 		} else if (ch && ch->label && starts(s, "<h2>")) {
 			const char *end = strstr(s, "</h2>");
 			if (!end) break;
 			FLUSH();
 			section++;
-			cw_printf(res, "<h2 id=\"s%d\"><span class=secnum>%s.%d</span> %.*s</h2>", section,
+			cg_printf(res, "<h2 id=\"s%d\"><span class=secnum>%s.%d</span> %.*s</h2>", section,
 			          ch->label, section, (int)(end - s - 4), s + 4);
 			s = run = end + 5;
 		} else if (ch && ch->label && starts(s, "<p class=exercise>")) {
 			FLUSH();
 			exercise++;
-			cw_printf(res, "<p class=exercise><b>Exercise %s-%d.</b> ", ch->label, exercise);
+			cg_printf(res, "<p class=exercise><b>Exercise %s-%d.</b> ", ch->label, exercise);
 			s = run = s + strlen("<p class=exercise>");
 		} else if (starts(s, "<code>")) {
 			const char *name = s + 6;
@@ -71,7 +71,7 @@ void render_text(cw_res *res, const chapter *ch, const char *html) {
 			const ref_entry *e = ref_find(name, bare);
 			if (e) {
 				FLUSH();
-				cw_printf(res, "<a class=fn href=\"/reference#%s\"><code>%.*s</code></a>", e->name,
+				cg_printf(res, "<a class=fn href=\"/reference#%s\"><code>%.*s</code></a>", e->name,
 				          (int)len, name);
 				s = run = end + 7;
 			} else {

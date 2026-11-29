@@ -1,1 +1,1 @@
-{ "name": "fixture", "private": true, "cworker": { "cflags": ["-DFIXTURE_FLAG=42"] } }
+{ "name": "fixture", "private": true, "cgull": { "cflags": ["-DFIXTURE_FLAG=42"] } }
