@@ -1,6 +1,6 @@
 {
 	"name": "create-cgull",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Write Cloudflare Workers in C",
 	"type": "module",
 	"license": "BSD-3-Clause",
