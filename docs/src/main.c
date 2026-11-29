@@ -368,8 +368,10 @@ void generate_index(cg_res *res, const chapter *ch) {
 static bool contains(const char *hay, size_t hay_len, const char *needle) {
 	size_t n = strlen(needle);
 	if (!n || n > hay_len) return false;
+	int first = tolower((unsigned char)needle[0]);
 	for (size_t i = 0; i + n <= hay_len; i++)
-		if (strncasecmp(hay + i, needle, n) == 0) return true;
+		if (tolower((unsigned char)hay[i]) == first && strncasecmp(hay + i, needle, n) == 0)
+			return true;
 	return false;
 }
 

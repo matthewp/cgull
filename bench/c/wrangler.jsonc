@@ -1,0 +1,10 @@
+{
+	// The Book itself (docs/), deployed the same way as the JS twin so the
+	// two can be compared: workers.dev, no custom domain.
+	"name": "cgull-bench-c",
+	"main": "../../docs/build/worker.js",
+	"compatibility_date": "2026-11-29",
+	"build": { "command": "cd ../../docs && npx cgull build" },
+	"assets": { "directory": "../../docs/public" },
+	"workers_dev": true
+}

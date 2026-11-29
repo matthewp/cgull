@@ -40,6 +40,12 @@ void render_text(cg_res *res, const chapter *ch, const char *html) {
 #define FLUSH() (cg_write(res, run, (size_t)(s - run)))
 
 	while (*s) {
+		// Everything this looks for starts with '<'; skip to the next one.
+		if (*s != '<') {
+			const char *lt = strchr(s, '<');
+			s = lt ? lt : s + strlen(s);
+			continue;
+		}
 		if (starts(s, "<pre")) {
 			const char *open_end = strchr(s, '>');
 			const char *close = strstr(s, "</pre>");
