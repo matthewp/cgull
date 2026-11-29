@@ -99,14 +99,15 @@ git tag v0.3.0 && git push origin main v0.3.0
 ```
 
 `.github/workflows/release.yml` then tests, publishes `create-cgull` to npm
-with trusted publishing (no token; npm trusts that workflow), makes the
-GitHub release, and deploys the Book.
+with trusted publishing (no token; npm trusts that workflow) and makes the
+GitHub release. The Book is deployed by Cloudflare Workers Builds whenever
+`main` changes.
 
 ## Documentation
 
 The full manual is `docs/`, itself a cgull program, deployed at
-https://cgull.org. Deploy it from `docs/` with
-`npm run deploy`.
+https://cgull.org. Cloudflare Workers Builds deploys it from `main`
+(root directory `docs`); `npm run deploy` in `docs/` does it by hand.
 
 ## Not yet
 
