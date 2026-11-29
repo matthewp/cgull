@@ -161,6 +161,33 @@ static void d1(cg_req *req, cg_res *res) {
 	}
 }
 
+static void r2(cg_req *req, cg_res *res) {
+	const char *op = cg_param(req, "op"), *key = cg_query(req, "k");
+	cg_set_header(res, "Content-Type", "text/plain");
+	if (strcmp(op, "put") == 0) {
+		const char *v = cg_query(req, "v");
+		cg_puts(res, cg_r2_put("FILES", key, v, strlen(v), cg_query(req, "type")) ? "stored" : err());
+	} else if (strcmp(op, "get") == 0) {
+		size_t len;
+		const char *v = cg_r2_get("FILES", key, &len);
+		cg_puts(res, v ? cg_sprintf("%s (%zu)", v, len) : cg_sprintf("missing, error=%s", err()));
+	} else if (strcmp(op, "head") == 0) {
+		cg_rows *r = cg_r2_head("FILES", key);
+		if (!r) cg_printf(res, "missing, error=%s", err());
+		else cg_printf(res, "%s size=%lld type=%s etag=%s uploaded=%s", cg_row_text(r, 0, "key"),
+		               cg_row_int(r, 0, "size"), cg_row_text(r, 0, "content_type"),
+		               cg_row_text(r, 0, "etag"), cg_row_text(r, 0, "uploaded"));
+	} else if (strcmp(op, "delete") == 0) {
+		cg_puts(res, cg_r2_delete("FILES", key) ? "deleted" : err());
+	} else if (strcmp(op, "list") == 0) {
+		cg_rows *r = cg_r2_list("FILES", cg_query(req, "prefix"), 0);
+		for (int i = 0; i < cg_rows_count(r); i++)
+			cg_printf(res, "%s:%lld;", cg_row_text(r, i, "key"), cg_row_int(r, i, "size"));
+	} else if (strcmp(op, "serve") == 0) {
+		if (!cg_r2_serve(res, "FILES", key)) cg_text(res, 404, cg_sprintf("no file, error=%s", err()));
+	}
+}
+
 static void call_svc(cg_req *req, cg_res *res) {
 	const char *out = cg_call(cg_query(req, "b") ? cg_query(req, "b") : "SVC", cg_query(req, "m"),
 	                          cg_query(req, "args"));
@@ -206,6 +233,7 @@ int main(void) {
 	cg_get("/kv/:op", kv);
 	cg_any("/d1/:op", d1);
 	cg_get("/call", call_svc);
+	cg_any("/r2/:op", r2);
 	cg_not_found(missing);
 	return cg_run();
 }

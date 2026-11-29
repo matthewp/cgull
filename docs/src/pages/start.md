@@ -80,7 +80,11 @@ int main(void)
   D1 with `cg_d1_prepare(db, sql)`, `cg_d1_bind_text/int/real/blob/null`
   for each `?`, then `cg_d1_exec(q)`, giving `cg_rows`: `cg_rows_count`,
   `cg_row_text/int/real/null/blob(rows, i, "column")`, `cg_rows_last_id`.
-  Never build SQL from request data; bind it. Anything else (Workers AI,
+  Never build SQL from request data; bind it. R2 with `cg_r2_get(bucket, key, &len)`,
+  `cg_r2_put(bucket, key, data, len, content_type)`, `cg_r2_delete`,
+  `cg_r2_head`, `cg_r2_list`; to send a file to the visitor use
+  `cg_r2_serve(res, bucket, key)` (streams it, handles 304 and ranges;
+  false if missing). Anything else (Workers AI,
   Queues): `cg_call(binding, method, "[json args]")` returns JSON. On
   failure these return NULL/false and `cg_error()` says why. Make tables
   with `npx wrangler d1 migrations create/apply <db> --local`; `cgull run`
@@ -103,7 +107,7 @@ int main(void)
   `"cgull": { "ldflags": ["-Wl,-z,stack-size=1048576"] }` in `package.json`.
 - **Not available:** files (`fopen` returns NULL; compile data in with C23
   `#embed` and `"cflags": ["-std=c23"]`), sockets (use `cg_fetch` for HTTP),
-  threads, R2, and multipart uploads. There is no JSON parser; drop
+  threads, and multipart uploads (send files as the raw body instead). There is no JSON parser; drop
   a single-file one such as cJSON into `src/` if you need to parse JSON.
 - **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a
   nonzero `exit` turn into a 500 for that request only, with the reason in
@@ -152,7 +156,7 @@ The manual, written like a 1980s C textbook, has everything else:
 - Responses: https://cgull.org/responses
 - Strings and memory: https://cgull.org/memory
 - The environment (vars, logs, static files, limits): https://cgull.org/environment
-- Bindings (KV, D1, cg_call): https://cgull.org/bindings
+- Bindings (KV, D1, R2, cg_call): https://cgull.org/bindings
 - How it works: https://cgull.org/internals
 - Reference for every function: https://cgull.org/reference
 - Source: https://github.com/matthewp/cgull

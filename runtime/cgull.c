@@ -694,7 +694,7 @@ static cg_rows *rows_decode(const char *data, size_t len) {
 static cg_rows *call_rows(strbuf *args) {
 	char *data;
 	size_t len;
-	if (call(args, &data, &len) == CALL_FAILED) return NULL;
+	if (call(args, &data, &len) != CALL_DONE) return NULL;
 	return rows_decode(data ? data : "", len);
 }
 
@@ -827,6 +827,62 @@ cg_rows *cg_d1_exec(cg_d1 *q) {
 
 cg_rows *cg_d1_query(const char *db, const char *sql) {
 	return cg_d1_exec(cg_d1_prepare(db, sql));
+}
+
+// R2.
+
+const char *cg_r2_get(const char *bucket, const char *key, size_t *len) {
+	strbuf a = op_start("r2.get", bucket);
+	arg_str(&a, key);
+	char *data;
+	size_t n;
+	int state = call(&a, &data, &n);
+	if (len) *len = state == CALL_DONE ? n : 0;
+	return state == CALL_DONE ? (data ? data : "") : NULL;
+}
+
+bool cg_r2_put(const char *bucket, const char *key, const void *data, size_t len,
+               const char *content_type) {
+	strbuf a = op_start("r2.put", bucket);
+	arg_str(&a, key);
+	arg_bytes(&a, data, data ? len : 0);
+	arg_str(&a, content_type);
+	return call(&a, NULL, NULL) != CALL_FAILED;
+}
+
+bool cg_r2_delete(const char *bucket, const char *key) {
+	strbuf a = op_start("r2.delete", bucket);
+	arg_str(&a, key);
+	return call(&a, NULL, NULL) != CALL_FAILED;
+}
+
+cg_rows *cg_r2_head(const char *bucket, const char *key) {
+	strbuf a = op_start("r2.head", bucket);
+	arg_str(&a, key);
+	return call_rows(&a);
+}
+
+cg_rows *cg_r2_list(const char *bucket, const char *prefix, int limit) {
+	strbuf a = op_start("r2.list", bucket);
+	arg_str(&a, prefix);
+	arg_str(&a, cg_sprintf("%d", limit));
+	return call_rows(&a);
+}
+
+// The shim sees this header on the response, takes it off, and streams the
+// object as the body (see runCgi in shim.js). The value is JSON, so any key
+// survives.
+#define SERVE_HEADER "X-Cgull-R2-Serve"
+
+bool cg_r2_serve(cg_res *res, const char *bucket, const char *key) {
+	cg_rows *head = cg_r2_head(bucket, key);
+	if (!cg_rows_count(head)) return false;
+	cg_status(res, 200);
+	const char *type = cg_row_text(head, 0, "content_type");
+	cg_set_header(res, "Content-Type", type ? type : "application/octet-stream");
+	cg_set_header(res, SERVE_HEADER,
+	              cg_sprintf("{\"bucket\":%s,\"key\":%s}", cg_json_str(bucket), cg_json_str(key)));
+	return true;
 }
 
 // Anything else.

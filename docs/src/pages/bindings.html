@@ -1,8 +1,8 @@
 <p>A Worker reaches Cloudflare's other services, its key-value store, its
 databases, its AI models, through bindings: names in
 <code>wrangler.jsonc</code> that stand for a resource. A cgull program uses
-them by those names. This chapter covers the two that have functions of
-their own, KV and D1, and the one function that reaches all the rest.</p>
+them by those names. This chapter covers the three that have functions of
+their own, KV, D1 and R2, and the one function that reaches all the rest.</p>
 
 <h2>Declaring Bindings</h2>
 
@@ -15,6 +15,10 @@ behind them are made with wrangler. A KV namespace:</p>
 
 <pre>$ npx wrangler d1 create notes</pre>
 
+<p>and an R2 bucket:</p>
+
+<pre>$ npx wrangler r2 bucket create notes-files</pre>
+
 <p>Each command prints the lines to add to <code>wrangler.jsonc</code>:</p>
 
 <pre>"kv_namespaces": [
@@ -22,10 +26,13 @@ behind them are made with wrangler. A KV namespace:</p>
 ],
 "d1_databases": [
     { "binding": "DB", "database_name": "notes", "database_id": "<i>the id it printed</i>" }
+],
+"r2_buckets": [
+    { "binding": "FILES", "bucket_name": "notes-files" }
 ]</pre>
 
 <p>The <code>binding</code> is the name the program uses:
-<code>"CACHE"</code> and <code>"DB"</code> here. Nothing else needs
+<code>"CACHE"</code>, <code>"DB"</code> and <code>"FILES"</code> here. Nothing else needs
 declaring on the C side.</p>
 
 <p>Every call in this chapter waits for its answer. The program is
@@ -55,7 +62,7 @@ it, and its length if asked; a key that isn't there gives
 bytes; its last argument is a lifetime in seconds after which KV forgets
 it, or 0 to keep it. <code>cg_kv_delete</code> removes a key, and
 <code>cg_kv_list</code> lists keys, all of them or those starting with a
-prefix, as rows with a <code>"name"</code> column (Section 8.4):</p>
+prefix, as rows with a <code>"name"</code> column (Section 8.5):</p>
 
 <pre>cg_rows *keys = cg_kv_list("CACHE", "session:", 0);
 
@@ -123,9 +130,65 @@ project:</p>
 $ npx wrangler d1 migrations apply notes --local     # for cgull dev and cgull run
 $ npx wrangler d1 migrations apply notes --remote    # for the deployed Worker</pre>
 
+<h2>R2</h2>
+
+<p>R2 stores files, large or small, under keys that look like paths:
+uploads, images, backups, anything too big for KV. Each object keeps its
+content type.</p>
+
+<pre>static void upload(cg_req *req, cg_res *res)
+{
+    size_t len;
+    const char *data = cg_body(req, &len);
+    const char *key = cg_sprintf("photos/%s", cg_param(req, "name"));
+
+    if (!cg_r2_put("FILES", key, data, len, cg_header(req, "Content-Type"))) {
+        cg_log("upload: %s", cg_error());
+        cg_text(res, 500, "Couldn't store it.\n");
+        return;
+    }
+    cg_text(res, 201, "Stored.\n");
+}</pre>
+
+<p><code>cg_r2_get</code> reads an object into memory, and returns
+<code>NULL</code> if it isn't there; <code>cg_r2_delete</code> removes one.
+<code>cg_r2_head</code> gives an object's details without its contents, as
+one row with the columns <code>"key"</code>, <code>"size"</code>,
+<code>"uploaded"</code>, <code>"etag"</code> and
+<code>"content_type"</code>, and <code>cg_r2_list</code> gives the same
+columns for every object under a prefix.</p>
+
+<p>To send a file to a visitor, don't read it at all.
+<code>cg_r2_serve</code> makes the response the object itself, streamed
+from R2 by the shim without ever passing through the program, so a file
+of any size costs the program nothing:</p>
+
+<pre>static void photo(cg_req *req, cg_res *res)
+{
+    const char *key = cg_sprintf("photos/%s", cg_param(req, "name"));
+
+    if (!cg_r2_serve(res, "FILES", key))
+        cg_text(res, 404, "No such photo.\n");
+}
+
+int main(void)
+{
+    cg_get("/photos/:name", photo);
+    cg_put("/photos/:name", upload);
+    return cg_run();
+}</pre>
+
+<p>The response gets the object's content type, length and ETag. A browser
+that already has it, and says so with <code>If-None-Match</code>, gets a
+304 and no body; a request for part of it, as video players make, gets the
+range it asked for, with a 206. Headers set before or after, such as
+<code>Cache-Control</code>, are kept. <code>cg_r2_serve</code> returns
+<code>false</code> when there is no such object, leaving the response for
+the handler to fill.</p>
+
 <h2>Rows</h2>
 
-<p>A query's result, and a KV listing, is a <code>cg_rows</code>: a table
+<p>A query's result, a KV listing and an R2 listing are each a <code>cg_rows</code>: a table
 with named columns. <code>cg_rows_count</code> gives the number of rows,
 and rows are numbered from 0. Values are read by row and column name, in
 whatever form suits:</p>
@@ -176,7 +239,9 @@ for visitors.</p>
 
 <p>One case looks like a failure but isn't: <code>cg_kv_get</code> returns
 <code>NULL</code> for a key that isn't there, and then
-<code>cg_error()</code> is <code>NULL</code> too.</p>
+<code>cg_error()</code> is <code>NULL</code> too. The same goes for
+<code>cg_r2_get</code> and <code>cg_r2_head</code> when there is no such
+object.</p>
 
 <pre>size_t len;
 const char *v = cg_kv_get("CACHE", key, &len);
@@ -207,6 +272,10 @@ to a D1 table, and a page that lists the last twenty.</p>
 
 <p class=exercise>Cache a slow <code>cg_fetch</code> in KV for five
 minutes, keyed by its URL.</p>
+
+<p class=exercise>Let visitors upload an avatar, store it in R2 under
+their user name, and serve it with <code>cg_r2_serve</code>. What should
+happen to a file that isn't an image?</p>
 
 <p class=exercise>Count visits exactly, with D1 and <code>UPDATE counts SET
 n = n + 1</code>. Why can't KV do this?</p>

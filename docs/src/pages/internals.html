@@ -109,6 +109,14 @@ own arguments, and JavaScript calls the binding on the Worker's
 without a JSON parser: column names, then each value as a type (null,
 integer, real, text or blob) and its bytes.</p>
 
+<p><code>cg_r2_serve</code> is the one exception to the rule that a
+response is what the program writes. It checks the object is there, then
+sets a header of cgull's own, <code>X-Cgull-R2-Serve</code>, naming the
+bucket and key. The shim takes that header off the response and fetches
+the object from R2 itself, passing on the request's
+<code>If-None-Match</code> and <code>Range</code>, and the object's body
+becomes the response's body as a stream.</p>
+
 <p>The Worker itself, <code>build/worker.js</code>, is a few lines: it
 passes each request, and the Worker's string variables, to the shim.</p>
 
@@ -139,10 +147,8 @@ running every case both ways.</p>
 
 <h2>What Comes Next</h2>
 
-<p>R2 is next: <code>cg_r2_get</code> and <code>cg_r2_put</code>, and a
-way to send an object straight into the response without copying it
-through the program. Service bindings and Durable Objects are planned as
-addresses for <code>cg_fetch</code>, so that no new functions are needed:</p>
+<p>Service bindings and Durable Objects are planned as addresses for
+<code>cg_fetch</code>, so that no new functions are needed:</p>
 
 <pre>cg_fetch_get("binding://AUTH/session/123");
 cg_fetch_get("do://COUNTER/room-42/increment");</pre>

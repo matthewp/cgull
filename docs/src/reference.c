@@ -16,6 +16,7 @@ const char *const reference_groups[] = {
 	"Bindings",
 	"KV",
 	"D1 and Rows",
+	"R2",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -251,7 +252,7 @@ const ref_entry reference[] = {
 	{"cg_error", "Bindings", "const char *cg_error(void);",
 	 "Why the last binding call failed, or <code>NULL</code> if it succeeded. Every binding call sets it, so read it straight after the call. A <code>cg_kv_get</code> of a missing key leaves it <code>NULL</code>. Meant for logs."},
 	{"cg_call", "Bindings", "const char *cg_call(const char *binding, const char *method, const char *args_json);",
-	 "Calls <code>env[binding][method](...)</code> with the arguments in <code>args_json</code>, a JSON array (<code>NULL</code> for none), waits for the result, and returns it as JSON: <code>\"null\"</code> if it returned nothing. <code>NULL</code> on failure, with <code>cg_error</code> saying why. For Workers AI, Queues and other bindings without functions of their own; see Section 8.5."},
+	 "Calls <code>env[binding][method](...)</code> with the arguments in <code>args_json</code>, a JSON array (<code>NULL</code> for none), waits for the result, and returns it as JSON: <code>\"null\"</code> if it returned nothing. <code>NULL</code> on failure, with <code>cg_error</code> saying why. For Workers AI, Queues and other bindings without functions of their own; see Section 8.6."},
 
 	// --- KV
 	{"cg_kv_get", "KV", "const char *cg_kv_get(const char *ns, const char *key, size_t *len);",
@@ -304,6 +305,20 @@ const ref_entry reference[] = {
 	 "Whether the value is NULL, or missing."},
 	{"cg_row_blob", "D1 and Rows", "const void *cg_row_blob(cg_rows *r, int row, const char *col, size_t *len);",
 	 "The value's bytes, and their number in <code>len</code>: for BLOB columns, which may contain <code>'\\0'</code>. <code>NULL</code> for NULL."},
+
+	// --- R2
+	{"cg_r2_get", "R2", "const char *cg_r2_get(const char *bucket, const char *key, size_t *len);",
+	 "The contents of the object <code>key</code> in the R2 bucket bound as <code>bucket</code>, read into memory, with a <code>'\\0'</code> after it and its length in <code>len</code>. <code>NULL</code> if there is no such object (with <code>cg_error</code> <code>NULL</code>) or the call failed. To send an object to a visitor, <code>cg_r2_serve</code> is better."},
+	{"cg_r2_put", "R2", "bool cg_r2_put(const char *bucket, const char *key, const void *data, size_t len, const char *content_type);",
+	 "Stores <code>len</code> bytes as the object <code>key</code>, replacing any already there, with <code>content_type</code> kept for when it is served (<code>NULL</code> for none). <code>false</code> on failure."},
+	{"cg_r2_delete", "R2", "bool cg_r2_delete(const char *bucket, const char *key);",
+	 "Removes the object. Removing one that isn't there succeeds."},
+	{"cg_r2_head", "R2", "cg_rows *cg_r2_head(const char *bucket, const char *key);",
+	 "The object's details without its contents: one row with the columns <code>\"key\"</code>, <code>\"size\"</code> (bytes), <code>\"uploaded\"</code> (an ISO 8601 time), <code>\"etag\"</code> and <code>\"content_type\"</code>. <code>NULL</code> if there is no such object."},
+	{"cg_r2_list", "R2", "cg_rows *cg_r2_list(const char *bucket, const char *prefix, int limit);",
+	 "Up to <code>limit</code> objects (0 for R2's default, 1000) whose keys begin with <code>prefix</code> (<code>NULL</code> for any), in key order, as rows with the columns of <code>cg_r2_head</code>. Only the first page; <code>NULL</code> on failure."},
+	{"cg_r2_serve", "R2", "bool cg_r2_serve(cg_res *res, const char *bucket, const char *key);",
+	 "Makes the response the object itself: status 200, its content type, length and ETag, and its contents streamed from R2 by the shim, never passing through the program. Answers <code>If-None-Match</code> with 304 and <code>Range</code> with 206. Other headers set on <code>res</code> are kept. Returns <code>false</code>, changing nothing, if there is no such object."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

@@ -203,6 +203,24 @@ cg_rows *cg_d1_exec(cg_d1 *q);
 // cg_d1_prepare and cg_d1_exec, for SQL with no placeholders.
 cg_rows *cg_d1_query(const char *db, const char *sql);
 
+// R2. A missing object gives NULL (or false) with cg_error() NULL.
+const char *cg_r2_get(const char *bucket, const char *key, size_t *len);
+// content_type may be NULL.
+bool cg_r2_put(const char *bucket, const char *key, const void *data, size_t len,
+               const char *content_type);
+bool cg_r2_delete(const char *bucket, const char *key);
+// One row with columns "key", "size", "uploaded", "etag" and
+// "content_type", or NULL if it isn't there.
+cg_rows *cg_r2_head(const char *bucket, const char *key);
+// Up to limit objects (0 for R2's default of 1000) whose keys start with
+// prefix (NULL for all), as rows with the same columns.
+cg_rows *cg_r2_list(const char *bucket, const char *prefix, int limit);
+// Makes the response the object itself, streamed from R2 without passing
+// through the program, with its content type, length and ETag; answers
+// If-None-Match with 304 and Range with 206. Returns false, leaving the
+// response alone, if there is no such object.
+bool cg_r2_serve(cg_res *res, const char *bucket, const char *key);
+
 // Any other binding: calls env[binding][method](...args), where args is a
 // JSON array, and returns the result as JSON ("null" for nothing). For
 // Workers AI, Queues, Analytics Engine and the like.

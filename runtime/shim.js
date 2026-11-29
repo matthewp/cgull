@@ -42,7 +42,35 @@ export async function runCgi(module, request, workerEnv = {}) {
 		console.error(`cgull: the program exited with status ${code}`);
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
-	return parseResponse(stdout);
+	const response = parseResponse(stdout);
+	const serve = response.headers.get("x-cgull-r2-serve");
+	return serve ? serveR2(request, response, workerEnv, serve) : response;
+}
+
+// cg_r2_serve: the program set this header instead of writing a body, and
+// the object goes straight from R2 into the response. R2 itself handles
+// If-None-Match (onlyIf) and Range.
+async function serveR2(request, response, workerEnv, spec) {
+	const headers = new Headers(response.headers);
+	headers.delete("x-cgull-r2-serve");
+	const { bucket, key } = JSON.parse(spec);
+	const obj = await workerEnv[bucket].get(key, { onlyIf: request.headers, range: request.headers });
+	if (!obj) return new Response("Not Found\n", { status: 404, headers: { "Content-Type": "text/plain" } });
+	obj.writeHttpMetadata(headers);
+	headers.set("ETag", obj.httpEtag);
+	headers.set("Accept-Ranges", "bytes");
+	if (!("body" in obj) || !obj.body) return new Response(null, { status: 304, headers });
+	let status = 200;
+	if (obj.range && request.headers.has("range")) {
+		const offset = obj.range.offset ?? (obj.range.suffix != null ? obj.size - obj.range.suffix : 0);
+		const length = obj.range.length ?? (obj.range.suffix ?? obj.size - offset);
+		status = 206;
+		headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+		headers.set("Content-Length", String(length));
+	} else {
+		headers.set("Content-Length", String(obj.size));
+	}
+	return new Response(request.method === "HEAD" ? null : obj.body, { status, headers });
 }
 
 function decodePath(path) {
@@ -241,6 +269,31 @@ async function run(module, env, stdin, bindings) {
 					const rows = res.results.map((row) => cols.map((c) => row[c]));
 					return done({ data: encodeRows(cols, rows, res.meta?.changes ?? 0, res.meta?.last_row_id ?? 0) });
 				}
+				case "r2.get": {
+					const obj = await b.get(text(2));
+					return obj == null ? done({ state: 1 }) : done({ data: new Uint8Array(await obj.arrayBuffer()) });
+				}
+				case "r2.head": {
+					const obj = await b.head(text(2));
+					return obj == null ? done({ state: 1 }) : done({ data: encodeRows(R2_COLUMNS, [r2Row(obj)], 0, 0) });
+				}
+				case "r2.put": {
+					const type = text(4);
+					await b.put(text(2), args[3], type ? { httpMetadata: { contentType: type } } : undefined);
+					return done({});
+				}
+				case "r2.delete":
+					await b.delete(text(2));
+					return done({});
+				case "r2.list": {
+					const limit = Number(text(3));
+					const list = await b.list({
+						prefix: text(2) || undefined,
+						limit: limit > 0 ? limit : undefined,
+						include: ["httpMetadata"],
+					});
+					return done({ data: encodeRows(R2_COLUMNS, list.objects.map(r2Row), 0, 0) });
+				}
 				case "call": {
 					const fn = b[text(2)];
 					if (typeof fn !== "function") throw new Error(`${name}.${text(2)} is not a function`);
@@ -299,6 +352,9 @@ async function run(module, env, stdin, bindings) {
 	}
 	return { stdout: concat(out[1]), stderr: concat(out[2]), code };
 }
+
+const R2_COLUMNS = ["key", "size", "uploaded", "etag", "content_type"];
+const r2Row = (o) => [o.key, o.size, o.uploaded?.toISOString?.() ?? null, o.etag, o.httpMetadata?.contentType ?? null];
 
 // cgull.call's arguments: byte strings, each a little-endian u32 length
 // and the bytes.

@@ -244,6 +244,37 @@ describe("bindings", () => {
 					return stmt;
 				},
 			},
+			FILES: (() => {
+				const objects = new Map();
+				const meta = (key) => {
+					const o = objects.get(key);
+					if (!o) return null;
+					return {
+						key, size: o.data.length, etag: `e${o.data.length}`, httpEtag: `"e${o.data.length}"`,
+						uploaded: new Date("2026-11-29T12:00:00Z"), httpMetadata: { contentType: o.type },
+						writeHttpMetadata(h) { if (o.type) h.set("content-type", o.type); },
+						arrayBuffer: async () => o.data.slice().buffer,
+					};
+				};
+				return {
+					async put(k, v, opts) { objects.set(k, { data: new Uint8Array(v), type: opts?.httpMetadata?.contentType }); },
+					async head(k) { return meta(k); },
+					async delete(k) { objects.delete(k); },
+					async list({ prefix } = {}) {
+						return { objects: [...objects.keys()].filter((k) => !prefix || k.startsWith(prefix)).sort().map(meta) };
+					},
+					async get(k, opts) {
+						const obj = meta(k);
+						if (!obj) return null;
+						if (opts?.onlyIf?.get?.("if-none-match") === obj.httpEtag) return obj;
+						let data = objects.get(k).data;
+						const m = /bytes=(\d+)-(\d+)/.exec(opts?.range?.get?.("range") ?? "");
+						if (m) (data = data.slice(+m[1], +m[2] + 1)), (obj.range = { offset: +m[1], length: data.length });
+						obj.body = new Blob([data]).stream();
+						return obj;
+					},
+				};
+			})(),
 			SVC: {
 				async add(a, b) { return { sum: a + b }; },
 				nothing() {},
@@ -287,6 +318,40 @@ describe("bindings", () => {
 	test("a binding that isn't there is an error, not a crash", async () => {
 		assert.match(await text("/call?b=NOPE&m=x"), /^NULL: no binding named NOPE/);
 		assert.equal(await text("/env"), "hi 42 42");
+	});
+
+	test("R2: put, get, head, list, delete, missing objects", async () => {
+		assert.equal(await text("/r2/get?k=a.txt"), "missing, error=(none)");
+		assert.equal(await text("/r2/head?k=a.txt"), "missing, error=(none)");
+		assert.equal(await text("/r2/put?k=a.txt&v=hello&type=text/plain"), "stored");
+		await text("/r2/put?k=b.bin&v=xyz");
+		assert.equal(await text("/r2/get?k=a.txt"), "hello (5)");
+		assert.equal(await text("/r2/head?k=a.txt"),
+			"a.txt size=5 type=text/plain etag=e5 uploaded=2026-11-29T12:00:00.000Z");
+		assert.equal(await text("/r2/list"), "a.txt:5;b.bin:3;");
+		assert.equal(await text("/r2/list?prefix=b"), "b.bin:3;");
+		assert.equal(await text("/r2/delete?k=b.bin"), "deleted");
+		assert.equal(await text("/r2/list"), "a.txt:5;");
+	});
+
+	test("R2: serving an object streams it, with 304s and ranges", async () => {
+		const res = await req("/r2/serve?k=a.txt");
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get("content-type"), "text/plain");
+		assert.equal(res.headers.get("etag"), '"e5"');
+		assert.equal(res.headers.get("content-length"), "5");
+		assert.equal(res.headers.get("x-cgull-r2-serve"), null);
+		assert.equal(await res.text(), "hello");
+		const cached = await req("/r2/serve?k=a.txt", { headers: { "if-none-match": '"e5"' } });
+		assert.equal(cached.status, 304);
+		assert.equal(await cached.text(), "");
+		const part = await req("/r2/serve?k=a.txt", { headers: { range: "bytes=1-3" } });
+		assert.equal(part.status, 206);
+		assert.equal(part.headers.get("content-range"), "bytes 1-3/5");
+		assert.equal(await part.text(), "ell");
+		const missing = await req("/r2/serve?k=nope");
+		assert.equal(missing.status, 404);
+		assert.equal(await missing.text(), "no file, error=(none)");
 	});
 
 	test("native builds say they can't", async () => {
