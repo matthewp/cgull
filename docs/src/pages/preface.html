@@ -1,0 +1,50 @@
+<p>cworker is a way to write Cloudflare Workers in C. You write an ordinary
+C program that registers a few routes and handles requests; cworker
+compiles it to WebAssembly and wraps it in the few lines of JavaScript a
+Worker needs. You don't write the JavaScript, and you need not know it is
+there.</p>
+
+<p>Here is a complete program:</p>
+
+<pre>#include <cworker.h>
+
+static void hello(cw_req *req, cw_res *res)
+{
+    const char *name = cw_param(req, "name");
+
+    cw_printf(res, "<h1>Hello, %s!</h1>", cw_esc(name));
+}
+
+int main(void)
+{
+    cw_get("/hello/:name", hello);
+    return cw_run();
+}</pre>
+
+<p>Deployed, it answers <code>/hello/world</code> with a greeting, from
+whichever of Cloudflare's data centres is nearest the visitor. The program is the one you see: there
+is no event loop to start and no server to configure. Each request runs
+the program from the top of <code>main</code>, in a fresh instance with its
+own memory. When the response has been sent, the instance is thrown away,
+and with it everything the program allocated.</p>
+
+<p>That makes C an easier language for this than you might expect. You
+never call <code>free</code>, because nothing outlives the request. A
+crash, even a bad pointer, spoils only the request that caused it, and
+the visitor sees a 500. And the program is, underneath, a plain CGI
+program of the kind written in the 1990s, so it builds natively too and
+can be run under gdb or the sanitizers.</p>
+
+<p>This book is in the spirit of the one whose cover it borrows. Chapter 1
+is a tutorial that gets a Worker running and deployed. Chapter 2 covers the
+<code>cworker</code> command. Chapters 3 to 7 take the library a topic at a
+time: routing, requests, responses, memory, and what the program can see
+of its surroundings. Chapter 8 explains how it all works, which is short,
+because there isn't much of it. Appendix A is the reference manual, with
+every name in <code>&lt;cworker.h&gt;</code>.</p>
+
+<p>The book is itself a cworker program. Its chapters are HTML files
+compiled into the program with C23's <code>#embed</code>; the C code
+numbers the sections, works out the page numbers in the contents and the
+index, links every function name to its entry in the reference manual, and
+answers the search box.</p>

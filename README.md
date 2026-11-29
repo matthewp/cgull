@@ -67,7 +67,8 @@ All of it is in [`runtime/cworker.h`](runtime/cworker.h).
 - **Strings:** `cw_esc` (HTML), `cw_json_str`, `cw_url_encode`,
   `cw_sprintf`.
 - **Env and logs:** `cw_env("NAME")` reads Worker vars and secrets.
-  `cw_log(...)` writes to the Worker's logs.
+  `cw_log(...)` writes to the Worker's logs. `CWORKER_VERSION` is the
+  version string.
 
 Files in `public/` are served as static assets before the C code runs.
 Extra compiler flags go in `package.json`:
@@ -79,8 +80,15 @@ Extra compiler flags go in `package.json`:
 npm test          # builds test/fixture as wasm and natively; checks both
 ```
 
-`examples/hello` is what `cworker new` makes, deployed at
-https://cworker-hello.matthew-51c.workers.dev.
+`npm test` also builds `docs/`, the cworker Book, and checks that its
+Appendix A covers every name in `cworker.h`. Add an entry to
+`docs/src/reference.c` whenever the header gains one.
+
+## Documentation
+
+The full manual is `docs/`, itself a cworker program, deployed at
+https://cworker-docs.matthew-51c.workers.dev. Deploy it from `docs/` with
+`npm run deploy`.
 
 ## Not yet
 

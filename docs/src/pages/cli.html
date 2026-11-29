@@ -1,0 +1,169 @@
+<p>The <code>cworker</code> command makes projects, builds them, and runs
+them. It is installed with the project, so inside one it is
+<code>npx cworker</code>; the project's <code>package.json</code> also has
+<code>npm run</code> scripts for the common cases. <code>cworker
+--help</code> prints a summary of what follows, and <code>cworker
+--version</code> the version.</p>
+
+<h2>cworker new</h2>
+
+<pre>cworker new <i>dir</i></pre>
+
+<p>Makes a new project in <i>dir</i>, which must not exist or must be empty.
+The project's name, used as the Worker's name, is the directory's name in
+lower case. It contains:</p>
+
+<table>
+<tr><td><code>src/main.c</code></td><td>The program: a page with a form, a route with a parameter, and a JSON endpoint.</td></tr>
+<tr><td><code>public/</code></td><td>Static files, served as they are (Section 7.3).</td></tr>
+<tr><td><code>wrangler.jsonc</code></td><td>The Worker's configuration.</td></tr>
+<tr><td><code>package.json</code></td><td>The dependencies, cworker and wrangler, and the scripts <code>build</code>, <code>dev</code> and <code>deploy</code>.</td></tr>
+<tr><td><code>.gitignore</code></td><td>Leaves out <code>node_modules/</code>, <code>build/</code> and <code>.wrangler/</code>.</td></tr>
+</table>
+
+<p>Run <code>npm install</code> in it before anything else.</p>
+
+<h2>cworker build</h2>
+
+<pre>cworker build [--debug]
+cworker build --native</pre>
+
+<p>Compiles every <code>.c</code> file under <code>src/</code>, in any
+subdirectory, together with the cworker runtime, into
+<code>build/app.wasm</code>. Next to it, it writes
+<code>build/worker.js</code>, the Worker's entry point, and
+<code>build/shim.js</code>, which runs the program (Chapter 8). Don't edit
+these; they are rewritten on every build. wrangler runs <code>cworker
+build</code> by itself before <code>dev</code> and <code>deploy</code>, so
+you seldom need to.</p>
+
+<p>The compiler is called with these options, then any from
+<code>package.json</code> (Section 2.7):</p>
+
+<pre>--target=wasm32-wasip1 -std=c17 -Wall -Wextra -Wno-unused-parameter
+-DCWORKER_VERSION="0.1.0" -I<i>runtime</i> -Isrc -O2 -Wl,--strip-all</pre>
+
+<p><code>-Isrc</code> means headers in <code>src/</code> can be included
+with <code>#include "name.h"</code> from anywhere in the tree. Unused
+parameters are not warned about, since most handlers don't use one of
+theirs.</p>
+
+<p>With <code>--debug</code> it compiles with <code>-O0 -g</code> and keeps
+the symbols, so a crash in the Worker's logs names the function it
+happened in.</p>
+
+<p>With <code>--native</code> it builds the program for the computer you're
+on instead, as <code>build/app</code>, using the C compiler in
+<code>$CC</code> (or <code>cc</code>). The result is a CGI program; see
+Section 8.4 for what it is good for.</p>
+
+<h2>cworker run</h2>
+
+<pre>cworker run [<i>options</i>] <i>path</i></pre>
+
+<p>Builds the program, sends it one request, and prints the response body.
+No server is started and nothing is deployed, so it is the fastest way to
+see what a handler does. The path may include a query string; quote it
+from the shell.</p>
+
+<table>
+<tr><td><code>-X</code>, <code>--method</code> <i>method</i></td><td>The method. GET, or POST if there is a body.</td></tr>
+<tr><td><code>-H</code>, <code>--header</code> <i>'Name: value'</i></td><td>Adds a request header. May be repeated.</td></tr>
+<tr><td><code>-d</code>, <code>--data</code> <i>body</i></td><td>The request body. <code>@file</code> reads it from a file.</td></tr>
+<tr><td><code>-e</code>, <code>--env</code> <i>NAME=value</i></td><td>Sets a Worker variable for <code>cw_env</code>. May be repeated.</td></tr>
+<tr><td><code>-i</code>, <code>--include</code></td><td>Prints the status line and headers before the body.</td></tr>
+<tr><td><code>--native</code></td><td>Builds and runs the native program instead of the WebAssembly.</td></tr>
+<tr><td><code>--debug</code></td><td>Builds as <code>cworker build --debug</code> does.</td></tr>
+</table>
+
+<p>As with curl, a body sent with <code>-d</code> is labelled as a form,
+<code>application/x-www-form-urlencoded</code>, so <code>cw_form</code>
+can read it. For any other kind of body, give its type:</p>
+
+<pre>$ npx cworker run -d name=Ada /greet
+$ npx cworker run -d '{"name":"Ada"}' -H 'content-type: application/json' /api/greet
+$ npx cworker run -X PUT -d @photo.jpg -H 'content-type: image/jpeg' /photos/1</pre>
+
+<p>The request's host is <code>localhost:8787</code>. Variables from
+<code>wrangler.jsonc</code> are not read; pass the ones you need with
+<code>-e</code>.</p>
+
+<h2>cworker dev and deploy</h2>
+
+<pre>cworker dev [<i>wrangler options</i>]
+cworker deploy [<i>wrangler options</i>]</pre>
+
+<p>These run <code>wrangler dev</code> and <code>wrangler deploy</code> from
+the project's <code>node_modules</code>, passing on any options, such as
+<code>--port 9000</code>. <code>npm run dev</code> and <code>npm run
+deploy</code> do the same.</p>
+
+<p><code>dev</code> serves the Worker at <code>http://localhost:8787</code>
+on workerd, the runtime Cloudflare's servers use, with the variables and
+static files from <code>wrangler.jsonc</code>. When a file in
+<code>src/</code> changes, it rebuilds and reloads. <code>deploy</code>
+builds and uploads the Worker; the first time, wrangler asks you to log in.
+For everything else wrangler can do, such as secrets, custom domains and
+logs, see Cloudflare's documentation for it.</p>
+
+<h2>cworker setup</h2>
+
+<pre>cworker setup</pre>
+
+<p>Prints where wasi-sdk is, downloading it first if it isn't anywhere.
+Builds do this by themselves, so you need it only to download the SDK
+ahead of time, say in a CI job's cache step. cworker looks for wasi-sdk in
+these places, in order:</p>
+
+<ol>
+<li>the directory in <code>$WASI_SDK_PATH</code>;</li>
+<li><code>~/.cache/wasi-sdk/wasi-sdk-33.0-<i>arch</i>-<i>os</i></code> (or under <code>$XDG_CACHE_HOME</code>), which is where it downloads to;</li>
+<li><code>/opt/wasi-sdk</code>.</li>
+</ol>
+
+<p>It is pinned to wasi-sdk 33 and checks the download's SHA-256 checksum.
+There are builds for Linux and macOS, on x86-64 and ARM.</p>
+
+<h2>The Project</h2>
+
+<p>cworker finds the project by looking for a directory with both a
+<code>package.json</code> and a <code>src/</code>, starting from the current
+directory and going up. The <code>wrangler.jsonc</code> that <code>cworker
+new</code> writes looks like this:</p>
+
+<pre>{
+    "name": "hello",
+    "main": "build/worker.js",
+    "compatibility_date": "2026-11-29",
+    "build": { "command": "npx cworker build", "watch_dir": "src" },
+    "assets": { "directory": "public" },
+    "vars": { "SITE_NAME": "hello" }
+}</pre>
+
+<p><code>main</code> and <code>build</code> are what connect wrangler to
+cworker, and should be left as they are. <code>assets</code> and
+<code>vars</code> are yours to change or remove. Anything else wrangler
+understands can be added; bindings such as KV namespaces are allowed but
+can't yet be used from C.</p>
+
+<h2>Compiler Flags</h2>
+
+<p>Options for the compiler and linker go in <code>package.json</code>,
+under <code>"cworker"</code>:</p>
+
+<pre>"cworker": {
+    "cflags": ["-std=c23", "-DMAX_ITEMS=50"],
+    "ldflags": ["-lm"]
+}</pre>
+
+<p><code>cflags</code> come after cworker's own, so they win where the two
+disagree. This book uses <code>-std=c23</code>, for <code>#embed</code>.
+<code>ldflags</code> come at the end of the command line. The same lists
+are used for native builds.</p>
+
+<p>The runtime defines <code>CWORKER_VERSION</code>, a string such as
+<code>"0.1.0"</code>, for programs that want to show it.</p>
+
+<p class=exercise>Run your program with <code>cworker run --native</code>,
+then with plain <code>cworker run</code>. Is the output the same? Should it
+be?</p>

@@ -22,7 +22,8 @@ Usage:
                              Build, then run one request and print the response
       -X, --method <method>    GET by default (POST with -d)
       -H, --header 'Name: v'   Add a request header (repeatable)
-      -d, --data <body>        Request body (@file reads a file)
+      -d, --data <body>        Request body (@file reads a file), sent as a
+                               form unless -H gives a Content-Type
       -e, --env NAME=value     Set a Worker var (repeatable)
       -i, --include            Print the status and headers too
       --native                 Run build/app instead of the wasm
@@ -149,6 +150,7 @@ async function build({ debug = false, native = false } = {}) {
 		"-Wall",
 		"-Wextra",
 		"-Wno-unused-parameter",
+		`-DCWORKER_VERSION="${VERSION}"`,
 		`-I${RUNTIME}`,
 		`-I${src}`,
 		...(debug ? ["-O0", "-g"] : ["-O2"]),
@@ -207,15 +209,17 @@ function parseRunArgs(args) {
 async function run(args) {
 	const opts = parseRunArgs(args);
 	const built = await build({ debug: opts.debug, native: opts.native });
-	const request = new Request(opts.url, {
-		method: opts.method,
-		headers: opts.headers.map((h) => {
+	const headers = new Headers(
+		opts.headers.map((h) => {
 			const i = h.indexOf(":");
 			if (i < 0) die(`bad header ${h}`);
 			return [h.slice(0, i).trim(), h.slice(i + 1).trim()];
 		}),
-		body: opts.data,
-	});
+	);
+	// As with curl -d, a body is a form unless it says otherwise.
+	if (opts.data != null && !headers.has("content-type"))
+		headers.set("content-type", "application/x-www-form-urlencoded");
+	const request = new Request(opts.url, { method: opts.method, headers, body: opts.data });
 
 	let response;
 	if (opts.native) {

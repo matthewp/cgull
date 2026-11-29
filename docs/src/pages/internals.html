@@ -1,0 +1,130 @@
+<p>There is less to cworker than the earlier chapters might suggest: a C
+file of about five hundred lines, a JavaScript file of about two hundred,
+and a command that runs the compiler. This chapter describes how they
+fit together, for the curious and for anyone who wants to change them.</p>
+
+<h2>CGI</h2>
+
+<p>The Common Gateway Interface is how web servers ran programs in the
+1990s. For each request the server started the program, passed it the
+request's details in environment variables and its body on standard
+input, and sent back whatever the program wrote to standard output:
+headers, a blank line, and the body. A CGI program in C needs nothing but
+<code>getenv</code> and <code>printf</code>:</p>
+
+<pre>#include <stdio.h>
+#include <stdlib.h>
+
+int main(void)
+{
+    printf("Content-Type: text/plain\r\n\r\n");
+    printf("You asked for %s\n", getenv("PATH_INFO"));
+    return 0;
+}</pre>
+
+<p>A cworker program is a CGI program. <code>cw_run</code> reads the
+request from the environment, finds the handler, and at the end writes
+the response to standard output, CGI-style, with a <code>Status:</code>
+line first. The library is a convenient way to write such a program;
+underneath, it is the same arrangement.</p>
+
+<p>CGI fell out of favour because starting a process per request was slow.
+Starting a WebAssembly instance is not, which is what makes the old
+arrangement work again.</p>
+
+<h2>The Request Going In</h2>
+
+<p>The Worker turns each request into these environment variables, along
+with the Worker's string variables and secrets:</p>
+
+<table>
+<tr><th>Variable</th><th>Value</th></tr>
+<tr><td><code>REQUEST_METHOD</code></td><td>The method, e.g. <code>GET</code></td></tr>
+<tr><td><code>REQUEST_URI</code></td><td>The path and query string, still encoded</td></tr>
+<tr><td><code>PATH_INFO</code></td><td>The path, decoded</td></tr>
+<tr><td><code>QUERY_STRING</code></td><td>The query string, without the <code>?</code>, still encoded</td></tr>
+<tr><td><code>SCRIPT_NAME</code></td><td>Empty: the program is the whole site</td></tr>
+<tr><td><code>CONTENT_TYPE</code></td><td>The body's type, if any</td></tr>
+<tr><td><code>CONTENT_LENGTH</code></td><td>The body's length, if there is a body</td></tr>
+<tr><td><code>HTTP_<i>NAME</i></code></td><td>Each request header, its name in capitals with <code>-</code> as <code>_</code>: <code>HTTP_USER_AGENT</code></td></tr>
+<tr><td><code>REMOTE_ADDR</code></td><td>The visitor's IP address</td></tr>
+<tr><td><code>SERVER_NAME</code>, <code>SERVER_PORT</code></td><td>The host name and port the request was sent to</td></tr>
+<tr><td><code>HTTPS</code></td><td><code>on</code> or <code>off</code></td></tr>
+<tr><td><code>SERVER_PROTOCOL</code></td><td><code>HTTP/1.1</code></td></tr>
+<tr><td><code>GATEWAY_INTERFACE</code></td><td><code>CGI/1.1</code></td></tr>
+<tr><td><code>SERVER_SOFTWARE</code></td><td><code>cworker</code></td></tr>
+</table>
+
+<p>If a Worker variable has the same name as one of these, the request's
+value wins. The body is given to the program as standard input.</p>
+
+<h2>The Shim</h2>
+
+<p>The JavaScript side, <code>shim.js</code>, compiles the module once,
+when the Worker starts, and makes a new instance of it for each request.
+The module is built for WASI, the WebAssembly System Interface, which
+gives C's standard library the calls it needs from an operating system.
+The shim provides only those a CGI program uses:</p>
+
+<table>
+<tr><th>WASI call</th><th>What the shim does</th></tr>
+<tr><td><code>environ_get</code>, <code>environ_sizes_get</code></td><td>Give the program the variables above</td></tr>
+<tr><td><code>fd_read</code></td><td>Reads the request body, on file descriptor 0</td></tr>
+<tr><td><code>fd_write</code></td><td>Collects standard output (the response) and standard error (the logs)</td></tr>
+<tr><td><code>fd_fdstat_get</code></td><td>Says descriptors 0 to 2 are character devices</td></tr>
+<tr><td><code>clock_time_get</code></td><td>Gives <code>Date.now()</code></td></tr>
+<tr><td><code>random_get</code></td><td>Fills a buffer from <code>crypto.getRandomValues</code></td></tr>
+<tr><td><code>proc_exit</code></td><td>Ends the program</td></tr>
+<tr><td><code>args_get</code>, <code>fd_close</code>, <code>fd_seek</code>, <code>fd_prestat_get</code></td><td>Report no arguments, no seeking, and no directories</td></tr>
+</table>
+
+<p>Any other call the module imports gets <code>ENOSYS</code>, "function
+not implemented", which the standard library turns into an ordinary error
+such as <code>fopen</code> returning <code>NULL</code>. When the program
+has finished, the shim splits its output at the first blank line, turns the
+<code>Status:</code> line into the response's status and the rest into its
+headers, and returns the remainder as the body. A trap, an exit status
+other than 0, or output without a blank line gives a 500.</p>
+
+<p>The Worker itself, <code>build/worker.js</code>, is a few lines: it
+passes each request, and the Worker's string variables, to the shim.</p>
+
+<h2>Native Builds</h2>
+
+<p>Because the program is plain CGI, it doesn't need the shim at all.
+<code>cworker build --native</code> compiles it for the machine you're on,
+as <code>build/app</code>, and that program runs under any web server that
+speaks CGI, or on its own:</p>
+
+<pre>$ REQUEST_METHOD=GET REQUEST_URI=/hello/you ./build/app
+Status: 200 OK
+Content-Type: text/html; charset=utf-8
+
+<h1>Hello, you!</h1></pre>
+
+<p>The real use of this is debugging. A native build can run under gdb, or
+be built with the sanitizers, which catch out-of-bounds accesses and
+undefined behaviour that WebAssembly would let pass:</p>
+
+<pre>"cworker": { "cflags": ["-fsanitize=address,undefined", "-g"] }</pre>
+
+<p>Remove the sanitizer flags again before deploying, since wasi-sdk does
+not support them. <code>cworker run --native</code> sends a request to the
+native program through the same code that parses the WebAssembly one's
+output, so the two can be compared. cworker's own tests do exactly that,
+running every case both ways.</p>
+
+<h2>What Comes Next</h2>
+
+<p>A cworker program can't yet make requests of its own, or use
+Cloudflare's storage. Both need the program to wait for JavaScript
+promises, and WebAssembly can now do that: JavaScript Promise Integration,
+<code>WebAssembly.Suspending</code>, lets a call from WebAssembly suspend
+the instance until a promise settles, and Workers support it. The plan is
+for calls like these to look as ordinary as everything else:</p>
+
+<pre>const char *page = cw_fetch("https://example.com/");
+const char *name = cw_kv_get("USERS", id);</pre>
+
+<p>Responses may also be streamed one day, rather than kept until the
+handler returns, and forms with file uploads parsed.</p>

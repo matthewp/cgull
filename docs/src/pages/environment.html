@@ -1,0 +1,100 @@
+<p>A cworker program is a WebAssembly module, running inside a Worker,
+and it can see only what the Worker passes in. This chapter covers what
+that is, and what isn't there.</p>
+
+<h2>Variables and Secrets</h2>
+
+<p>Settings that shouldn't be written into the program go in the Worker's
+variables, in <code>wrangler.jsonc</code>:</p>
+
+<pre>"vars": {
+    "SITE_NAME": "Ada's Notes",
+    "PAGE_SIZE": "20"
+}</pre>
+
+<p>and secrets, such as API keys, are set with wrangler, so they never
+appear in a file:</p>
+
+<pre>$ npx wrangler secret put API_KEY</pre>
+
+<p>The program reads either kind with <code>cw_env</code>, which returns
+<code>NULL</code> for a name that isn't set:</p>
+
+<pre>const char *site = cw_env("SITE_NAME");
+const char *size = cw_env("PAGE_SIZE");
+long page_size = size ? strtol(size, NULL, 10) : 20;</pre>
+
+<p>Variables reach the program as environment variables, so
+<code>getenv</code> works as well. Only strings are passed; bindings such
+as KV namespaces are left out. <code>cworker run</code> doesn't read
+<code>wrangler.jsonc</code>, so give it the variables a handler needs with
+<code>-e NAME=value</code>. For <code>cworker dev</code>, secrets can be
+put in a file named <code>.dev.vars</code>, as <code>API_KEY=...</code>
+lines, which should not be committed.</p>
+
+<h2>Logging</h2>
+
+<p><code>cw_log</code> writes a line to the Worker's logs. It formats like
+<code>printf</code> and adds the newline:</p>
+
+<pre>cw_log("signup from %s", cw_header(req, "CF-IPCountry"));</pre>
+
+<p>Under <code>cworker dev</code> the lines appear in the terminal. For a
+deployed Worker, <code>npx wrangler tail</code> shows them as requests
+arrive, and they can be kept with Workers Logs in the Cloudflare dashboard.
+Anything the program writes to standard error goes the same way, so
+<code>fprintf(stderr, ...)</code> works too, though without the
+newline added.</p>
+
+<h2>Static Files</h2>
+
+<p>Files in <code>public/</code> are served by Cloudflare directly, before
+the program is involved: <code>public/style.css</code> is
+<code>/style.css</code>, and <code>public/img/logo.png</code> is
+<code>/img/logo.png</code>. They get the right content types and caching
+headers, and they cost nothing in the program's time. Only requests for
+paths that aren't files reach the routes.</p>
+
+<p>A file and a route at the same path can't both be reached; the file
+wins. The directory is set by <code>"assets"</code> in
+<code>wrangler.jsonc</code>, and removing that line turns static files
+off. This book's stylesheet and fonts are served this way.</p>
+
+<h2>Time and Chance</h2>
+
+<p><code>time</code>, <code>clock_gettime</code> and
+<code>gettimeofday</code> give the real time, in UTC. One Workers quirk:
+the clock does not move while the program runs, only between requests,
+which prevents a kind of attack that measures time. So the time is right,
+but it can't be used to measure how long code takes.</p>
+
+<p>For random numbers, <code>arc4random</code>,
+<code>arc4random_uniform</code> and <code>getentropy</code> are
+cryptographically strong, and suitable for tokens and session ids.
+<code>rand</code> is not, and since every request starts afresh, it gives
+the same numbers every time unless seeded.</p>
+
+<h2>What Isn't There</h2>
+
+<p>Some of the standard library has nothing behind it:</p>
+
+<ul>
+<li><b>Files.</b> There is no file system. <code>fopen</code> returns
+<code>NULL</code>. Data the program needs can be compiled in, as this
+book's chapters are, with <code>#embed</code>.</li>
+<li><b>The network.</b> There are no sockets. A program can't yet make
+requests of its own.</li>
+<li><b>Threads.</b> There is one thread.</li>
+<li><b>Processes.</b> There are none to start: <code>system</code> fails,
+and <code>fork</code> and <code>exec</code> don't exist.</li>
+<li><b>Storage.</b> KV, D1 and R2 are not yet available from C.</li>
+</ul>
+
+<p>The network and storage are what cworker should do next; see Section
+8.5.</p>
+
+<p class=exercise>Show a different greeting depending on the time of day,
+in UTC.</p>
+
+<p class=exercise>Make a handler that answers with a random
+16-character token, using <code>arc4random_uniform</code>.</p>

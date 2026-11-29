@@ -1,0 +1,116 @@
+<p>A response is built up in <code>res</code> while the handler runs:
+first, usually, the status and headers, then the body. Nothing is sent
+until the handler returns, so the order in which they are set doesn't
+matter: a handler that has written half a page can still change the
+status or add a header.</p>
+
+<h2>Status and Headers</h2>
+
+<p>The status starts at 200. <code>cw_status</code> changes it:</p>
+
+<pre>cw_status(res, 201);</pre>
+
+<p><code>cw_set_header</code> sets a header, replacing any earlier one of
+the same name, and <code>cw_add_header</code> adds one, keeping the others,
+for the few headers that can appear more than once:</p>
+
+<pre>cw_set_header(res, "Content-Type", "text/csv");
+cw_set_header(res, "Cache-Control", "no-store");
+cw_add_header(res, "Link", "</style.css>; rel=preload; as=style");</pre>
+
+<p>If no <code>Content-Type</code> is set, the response is sent as
+<code>text/html; charset=utf-8</code>. A carriage return or newline in a
+header's name or value is replaced by a space, so a value taken from the
+request can't add headers of its own.</p>
+
+<h2>Writing the Body</h2>
+
+<p>Three functions append to the body. <code>cw_write</code> appends bytes,
+<code>cw_puts</code> a string, and <code>cw_printf</code> formatted
+text:</p>
+
+<pre>cw_puts(res, "<ul>");
+for (int i = 0; i < n; i++)
+    cw_printf(res, "<li>%s: %d</li>", cw_esc(names[i]), scores[i]);
+cw_puts(res, "</ul>");</pre>
+
+<p><code>cw_printf</code> has the conversions of <code>printf</code>, and
+the compiler checks its arguments in the same way. It escapes nothing:
+text from the visitor, or from anywhere you don't control, goes through
+<code>cw_esc</code> first. <code>cw_vprintf</code> takes a
+<code>va_list</code>, for functions of your own that format in the same
+way.</p>
+
+<p>The body is kept in memory until the handler returns, and grows as
+needed. A response of a few megabytes is no trouble; one that would fill
+the Worker's memory (Section 6.5) is.</p>
+
+<h2>Shortcuts</h2>
+
+<p>Most responses are a status, a type and a body, and three functions
+set all three at once:</p>
+
+<pre>cw_text(res, 200, "plain text\n");
+cw_html(res, 200, "<p>HTML</p>");
+cw_json(res, 200, "{\"ok\":true}");</pre>
+
+<p>Each sets the status and replaces the <code>Content-Type</code>, then
+appends its string, which may be <code>NULL</code> to append nothing. The
+body can be continued afterwards with <code>cw_printf</code>. JSON is
+built with <code>cw_sprintf</code> and <code>cw_json_str</code>, which
+quotes and escapes a string:</p>
+
+<pre>cw_json(res, 200, cw_sprintf("{\"name\":%s,\"count\":%d}",
+                             cw_json_str(name), count));</pre>
+
+<h2>Redirects</h2>
+
+<p><code>cw_redirect</code> sets the status and the <code>Location</code>
+header:</p>
+
+<pre>cw_redirect(res, 303, "/thanks");</pre>
+
+<p>Use 303 after a form post, so the browser follows with a GET; 301 or
+308 for a page that has moved for good; 302 or 307 for one that has moved
+for now. A redirect needs no body.</p>
+
+<h2>Cookies</h2>
+
+<p><code>cw_set_cookie</code> adds a <code>Set-Cookie</code> header. The
+fourth argument holds the cookie's attributes, as they appear in the
+header, or <code>NULL</code>:</p>
+
+<pre>cw_set_cookie(res, "theme", "dark", "Path=/; Max-Age=31536000; SameSite=Lax");
+cw_set_cookie(res, "session", token, "Path=/; HttpOnly; Secure");</pre>
+
+<p>Each call adds another cookie. The value is not encoded; if it might
+contain a semicolon, a comma, or a space, pass it through
+<code>cw_url_encode</code>, and <code>cw_cookie</code> will decode it when
+it comes back. To delete a cookie, set it again with
+<code>Max-Age=0</code>.</p>
+
+<h2>When Things Go Wrong</h2>
+
+<p>A handler that finds the request wanting sends a 4xx status itself, with
+whatever explanation helps. When the program itself fails, cworker sends
+<code>500 Internal Server Error</code> and writes the reason in the
+Worker's logs. That happens when the program:</p>
+
+<ul>
+<li>traps, as with <code>abort</code>, a failed <code>assert</code>, an
+access outside its memory, or a division by zero;</li>
+<li>calls <code>exit</code> with a status other than 0;</li>
+<li>runs out of memory inside a <code>cw_</code> function, which aborts
+when it can't allocate.</li>
+</ul>
+
+<p>Only that request fails; the next starts afresh. A response that has
+been partly built is not sent. To fail on purpose, with a message in the
+logs, call <code>cw_log</code> and then <code>exit(1)</code>.</p>
+
+<p class=exercise>Write a handler that serves a CSV file of the numbers 1
+to 100 and their squares, with a <code>Content-Disposition</code> header
+that makes the browser download it as <code>squares.csv</code>.</p>
+
+<p class=exercise>Count a visitor's visits in a cookie, and show the count
+on the page.</p>

@@ -1,0 +1,104 @@
+<p>Memory is where C programs usually go wrong, and where cworker
+programs mostly don't, because of one decision about how they are run.
+This chapter explains that decision, and then the functions that make
+strings.</p>
+
+<h2>One Request, One Instance</h2>
+
+<p>Each request runs in a new instance of the program. It starts with
+fresh memory, its globals at their initial values, and runs from the top
+of <code>main</code>. When the response has been sent, the instance is
+discarded. A second request, even one arriving a moment later, knows
+nothing of the first.</p>
+
+<p>This has three consequences. Nothing needs freeing, as the next
+section explains. A bug that corrupts memory spoils one response, not
+every response after it. And a program can't remember anything between
+requests in a global variable; whatever must last has to live somewhere
+else, such as a cookie, the URL, or, in time, a database.</p>
+
+<p>Starting an instance is cheap: the compiled code is shared, and only
+the memory is new. For a program of moderate size it takes a fraction of
+a millisecond.</p>
+
+<h2>Never Free</h2>
+
+<p>A cworker program allocates as it likes, with <code>malloc</code> or
+with the library's functions, and frees nothing. The memory is
+reclaimed all at once, by discarding the instance, when the request ends.
+Every string the library returns is valid until then, so there is no
+question of who owns what:</p>
+
+<pre>char *title = cw_sprintf("%s: page %ld", cw_esc(name), page);
+cw_printf(res, "<title>%s</title><h1>%s</h1>", title, title);
+/* no free(title) */</pre>
+
+<p>You may still call <code>free</code> on what you got from
+<code>malloc</code>, and in a loop that allocates a great deal it is
+worth doing. But don't free anything a <code>cw_</code> function
+returned; those belong to the library.</p>
+
+<h2>Escaping</h2>
+
+<p>Text has to be escaped for the place it is going, and there are three
+functions for the three usual places. Each returns a new string, and each
+treats <code>NULL</code> as an empty string, so a missing parameter
+needs no special case.</p>
+
+<p><code>cw_esc</code> is for HTML. It replaces <code>&amp;</code>,
+<code>&lt;</code>, <code>&gt;</code>, <code>"</code> and <code>'</code> with
+entities, which makes text safe both between tags and inside quoted
+attribute values:</p>
+
+<pre>cw_printf(res, "<input name=q value=\"%s\">", cw_esc(cw_query(req, "q")));</pre>
+
+<p><code>cw_json_str</code> is for JSON. It returns the string as a JSON
+string literal, with the quotes around it, escaping quotes, backslashes and
+control characters:</p>
+
+<pre>cw_json(res, 200, cw_sprintf("{\"q\":%s}", cw_json_str(cw_query(req, "q"))));
+/* ?q=say+"hi"  gives  {"q":"say \"hi\""}
+   no q at all  gives  {"q":""} */</pre>
+
+<p><code>cw_url_encode</code> is for URLs. It percent-encodes every byte
+except letters, digits, and <code>-_.~</code>, which suits one path segment
+or one query value:</p>
+
+<pre>cw_printf(res, "<a href=\"/search?q=%s\">", cw_url_encode(term));</pre>
+
+<p>A link built that way and put into HTML needs <code>cw_esc</code> as well
+only if parts of it weren't encoded; an encoded string contains nothing that
+HTML treats specially.</p>
+
+<h2>Building Strings</h2>
+
+<p><code>cw_sprintf</code> formats as <code>printf</code> does, into a new
+string of exactly the right length. It replaces the usual dance with
+<code>snprintf</code> and buffers of a guessed size:</p>
+
+<pre>const char *where = cw_sprintf("/books/%s/chapters/%d", cw_url_encode(id), n);</pre>
+
+<p>The standard library is all there, too: <code>string.h</code>,
+<code>ctype.h</code>, <code>stdlib.h</code>, <code>math.h</code> and the
+rest come with wasi-sdk.</p>
+
+<h2>Limits</h2>
+
+<p>A Worker has 128 MB of memory, which the program's memory shares with
+everything else in the Worker. The program's memory starts small and grows
+as it allocates. If it can't grow, the library's functions abort and the
+request gets a 500; <code>malloc</code> returns <code>NULL</code>, as
+always.</p>
+
+<p>The stack is 64 KB, which is less than you may be used to. A large local
+array, or deep recursion, can overflow it, and the request gets a 500. Put
+big buffers on the heap with <code>malloc</code>, or ask for a bigger stack
+in <code>package.json</code>:</p>
+
+<pre>"cworker": { "ldflags": ["-Wl,-z,stack-size=1048576"] }</pre>
+
+<p class=exercise>A global counter, incremented by every request: what does
+it show? Write the handler and see.</p>
+
+<p class=exercise>Write a function that returns a string of
+<code>n</code> stars, built with <code>malloc</code>. Should it be freed?</p>

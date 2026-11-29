@@ -26,6 +26,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+// The cworker version as a string, e.g. "0.1.0". `cworker build` defines it.
+#ifndef CWORKER_VERSION
+#define CWORKER_VERSION "unknown"
+#endif
+
 typedef struct cw_req cw_req;
 typedef struct cw_res cw_res;
 typedef void (*cw_handler)(cw_req *req, cw_res *res);

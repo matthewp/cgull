@@ -1,0 +1,173 @@
+<p>A cworker program says, before it does anything else, which functions
+handle which requests. This chapter is about how a request finds its
+handler.</p>
+
+<h2>Routes</h2>
+
+<p>A route is a method, a pattern, and a handler. <code>cw_route</code>
+adds one:</p>
+
+<pre>cw_route("GET", "/books/:id", show_book);</pre>
+
+<p>and there is a macro for each common method, which is how routes are
+usually written:</p>
+
+<pre>cw_get("/books", list_books);
+cw_post("/books", add_book);
+cw_get("/books/:id", show_book);
+cw_put("/books/:id", replace_book);
+cw_patch("/books/:id", update_book);
+cw_delete("/books/:id", remove_book);</pre>
+
+<p>All routes are added in <code>main</code> before it calls
+<code>cw_run</code>. When a request comes in, <code>cw_run</code> tries the
+routes in the order they were added and calls the handler of the first one
+whose method and pattern both match. Order matters only when two patterns
+can match the same path; then put the more particular one first:</p>
+
+<pre>cw_get("/books/new", new_book_form);  /* first */
+cw_get("/books/:id", show_book);      /* also matches "new" */</pre>
+
+<h2>Patterns</h2>
+
+<p>A pattern is a path, split at its slashes into segments, and it is
+matched against the request's path one segment at a time. A segment of
+the pattern matches in one of three ways.</p>
+
+<p>Plain text matches itself exactly, including case. A segment that
+begins with a colon, like <code>:id</code>, matches any one segment of the
+path that isn't empty; the handler gets what it matched from
+<code>cw_param</code>, decoded, so <code>%20</code> arrives as a space and
+<code>%2F</code> as a slash that does not split the segment. A
+<code>*</code> as the last segment matches the rest of the path, slashes
+and all, and the handler gets it as <code>cw_param(req, "*")</code>.</p>
+
+<table>
+<tr><th>Pattern</th><th>Path</th><th>Result</th></tr>
+<tr><td><code>/</code></td><td><code>/</code></td><td>matches</td></tr>
+<tr><td><code>/about</code></td><td><code>/About</code></td><td>no match</td></tr>
+<tr><td><code>/books/:id</code></td><td><code>/books/42</code></td><td><code>id</code> is <code>"42"</code></td></tr>
+<tr><td><code>/books/:id</code></td><td><code>/books/</code></td><td>no match: the segment is empty</td></tr>
+<tr><td><code>/books/:id</code></td><td><code>/books/42/</code></td><td>no match: one segment too many</td></tr>
+<tr><td><code>/books/:id</code></td><td><code>/books/a%2Fb</code></td><td><code>id</code> is <code>"a/b"</code></td></tr>
+<tr><td><code>/u/:user/:repo</code></td><td><code>/u/ada/engine</code></td><td><code>user</code> is <code>"ada"</code>, <code>repo</code> is <code>"engine"</code></td></tr>
+<tr><td><code>/files/*</code></td><td><code>/files/a/b.txt</code></td><td><code>*</code> is <code>"a/b.txt"</code></td></tr>
+<tr><td><code>/files/*</code></td><td><code>/files/</code></td><td><code>*</code> is <code>""</code></td></tr>
+<tr><td><code>/files/*</code></td><td><code>/files</code></td><td>no match</td></tr>
+</table>
+
+<p>A trailing slash is a segment like any other, so <code>/about</code> and
+<code>/about/</code> are different paths. If you want them to be the same,
+middleware can redirect one to the other; this book does, and Section 3.4
+shows how. The query string plays no part in matching.</p>
+
+<h2>Methods</h2>
+
+<p>When no route matches both the method and the path, but some route
+matches the path, the response is <code>405 Method Not Allowed</code> with
+an <code>Allow</code> header listing the methods that would have matched.
+Only when no pattern matches at all is the response a 404.</p>
+
+<p>A GET route also answers HEAD requests. The handler runs as for a GET,
+and its headers are sent without the body. A route for HEAD itself, added
+with <code>cw_route("HEAD", ...)</code> before the GET, takes
+precedence.</p>
+
+<p><code>cw_any</code> adds a route for every method, which is useful when
+one handler does its own dispatching:</p>
+
+<pre>static void item(cw_req *req, cw_res *res)
+{
+    const char *m = cw_method(req);
+
+    if (strcmp(m, "GET") == 0)
+        show_item(req, res);
+    else if (strcmp(m, "DELETE") == 0)
+        remove_item(req, res);
+    else
+        cw_text(res, 405, "no\n");
+}
+
+int main(void)
+{
+    cw_any("/items/:id", item);
+    return cw_run();
+}</pre>
+
+<h2>Middleware</h2>
+
+<p>Middleware is a function that sees every request before its handler
+does. It has the same arguments as a handler, but returns
+<code>bool</code>: <code>true</code> to let the request carry on,
+<code>false</code> to stop it there. When it stops a request, the response
+is whatever it has written, so it should write one. It is added with
+<code>cw_use</code>:</p>
+
+<pre>static bool require_key(cw_req *req, cw_res *res)
+{
+    const char *key = cw_header(req, "x-api-key");
+    const char *want = cw_env("API_KEY");
+
+    if (strncmp(cw_path(req), "/api/", 5) != 0)
+        return true;
+    if (key != NULL && want != NULL && strcmp(key, want) == 0)
+        return true;
+    cw_json(res, 401, "{\"error\":\"bad key\"}");
+    return false;
+}
+
+int main(void)
+{
+    cw_use(require_key);
+    cw_get("/api/books", list_books);
+    return cw_run();
+}</pre>
+
+<p>Middleware functions run in the order they were added, and every one
+runs for every request, even one that will get a 404 or a 405. The route
+has already been chosen, so <code>cw_param</code> works. Middleware can
+also prepare the response rather than stop it: this book's own middleware
+sets a <code>Cache-Control</code> header on every page, and sends paths
+ending in a slash elsewhere:</p>
+
+<pre>static bool tidy(cw_req *req, cw_res *res)
+{
+    const char *path = cw_path(req);
+    size_t len = strlen(path);
+
+    if (len > 1 && path[len - 1] == '/') {
+        cw_redirect(res, 301, cw_sprintf("%.*s", (int)(len - 1), path));
+        return false;
+    }
+    cw_set_header(res, "Cache-Control", "public, max-age=300");
+    return true;
+}</pre>
+
+<h2>Not Found</h2>
+
+<p>The default 404 page is a line of plain text. To have your own, pass a
+handler to <code>cw_not_found</code>:</p>
+
+<pre>static void not_found(cw_req *req, cw_res *res)
+{
+    cw_html(res, 404, cw_sprintf("<h1>No page at %s</h1>",
+                                 cw_esc(cw_path(req))));
+}
+
+int main(void)
+{
+    cw_get("/", home);
+    cw_not_found(not_found);
+    return cw_run();
+}</pre>
+
+<p>A handler may also decide for itself that there is nothing there. If
+<code>/books/:id</code> is asked for a book that doesn't exist, it can call
+the same function. That is what this book does when asked for a chapter it
+doesn't have; try <a href="/chapter-13">Chapter 13</a>.</p>
+
+<p class=exercise>Write a route that serves <code>/files/*</code> and
+answers with the number of segments in the rest of the path.</p>
+
+<p class=exercise>Write middleware that logs every request's method and
+path with <code>cw_log</code>, and lets it carry on.</p>

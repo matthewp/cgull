@@ -1,0 +1,205 @@
+<p>Let us begin with a quick introduction to cworker. Our aim is to show
+the essential parts of a real program without getting bogged down in
+details; those come in later chapters. By the end of this one you will
+have a Worker on the internet, written in C.</p>
+
+<h2>Getting Started</h2>
+
+<p>You need Node.js 20 or later, and a Cloudflare account for deploying.
+You do not need a C compiler for WebAssembly: the first time you build,
+cworker downloads wasi-sdk, a Clang set up for WebAssembly, into
+<code>~/.cache/wasi-sdk</code>. It is about 120 MB and is downloaded once.</p>
+
+<p>Make a project with <code>cworker new</code>:</p>
+
+<pre>$ npx cworker new hello
+$ cd hello
+$ npm install</pre>
+
+<p class=note>cworker is not yet on npm. Until it is, run the command from
+a checkout of its repository, as <code>node ~/cworker/bin/cworker.js new
+hello</code>; the new project's <code>package.json</code> points back at
+that checkout.</p>
+
+<p>The project has a few files. <code>src/main.c</code> is the program.
+<code>public/</code> holds static files, such as a stylesheet, that are
+served without involving the program. <code>wrangler.jsonc</code> is the
+Worker's configuration, and <code>package.json</code> lists cworker and
+wrangler, Cloudflare's command for running and deploying Workers.</p>
+
+<h2>The First Program</h2>
+
+<p>The first program to write is the same in every language. Replace
+<code>src/main.c</code> with this:</p>
+
+<pre>#include <cworker.h>
+
+static void hello(cw_req *req, cw_res *res)
+{
+    cw_puts(res, "hello, world\n");
+}
+
+int main(void)
+{
+    cw_get("/", hello);
+    return cw_run();
+}</pre>
+
+<p>Now for some explanation. A cworker program starts at
+<code>main</code>, like any C program. This one does two things. It calls
+<code>cw_get</code> to say that a GET request for the path
+<code>/</code> should be handled by the function <code>hello</code>. Then
+it calls <code>cw_run</code>, which reads the request, finds the route that
+matches it, calls the handler, and sends the response.</p>
+
+<p>A handler is a function that takes two arguments: <code>req</code>, the
+request, and <code>res</code>, the response being built. Both are pointers
+to types that <code>&lt;cworker.h&gt;</code> keeps opaque; you use them only
+through the library's functions. <code>hello</code> ignores the request
+and appends a line to the response's body with <code>cw_puts</code>.
+Nothing is sent while the handler runs. When it returns,
+<code>cw_run</code> sends the status (200 unless you say otherwise), the
+headers, and the body together.</p>
+
+<h2>Running It</h2>
+
+<p>The quickest way to try a program is <code>cworker run</code>, which
+builds it, sends it one request, and prints the response:</p>
+
+<pre>$ npx cworker run /
+hello, world
+$ npx cworker run -i /
+HTTP 200 OK
+content-type: text/html; charset=utf-8
+
+hello, world</pre>
+
+<p>With <code>-i</code> it prints the status and headers as well. The
+content type is HTML because that is the default; we will see how to change
+it. A path with no route gets a 404:</p>
+
+<pre>$ npx cworker run -i /nowhere
+HTTP 404 Not Found
+content-type: text/plain; charset=utf-8
+
+Not found: /nowhere</pre>
+
+<p>To use a browser, start the development server:</p>
+
+<pre>$ npm run dev</pre>
+
+<p>It serves the Worker at <code>http://localhost:8787</code>, on the same
+runtime Cloudflare uses, and rebuilds the program whenever a file in
+<code>src/</code> changes.</p>
+
+<h2>Parameters</h2>
+
+<p>A route's pattern can have parts that match anything. A segment
+written <code>:name</code> matches one segment of the path, and the handler
+reads what it matched with <code>cw_param</code>:</p>
+
+<pre>static void greet(cw_req *req, cw_res *res)
+{
+    const char *name = cw_param(req, "name");
+
+    cw_printf(res, "<h1>Hello, %s!</h1>", cw_esc(name));
+}
+
+int main(void)
+{
+    cw_get("/", hello);
+    cw_get("/hello/:name", greet);
+    return cw_run();
+}</pre>
+
+<pre>$ npx cworker run /hello/Ada%20Lovelace
+<h1>Hello, Ada Lovelace!</h1></pre>
+
+<p><code>cw_printf</code> is <code>printf</code> for the response body. The
+name comes from the visitor, so before it goes into the page it passes
+through <code>cw_esc</code>, which escapes the characters that mean
+something in HTML. Without it, a visitor could put a script in the URL and
+have the page run it. Anything from the request that ends up in HTML should
+go through <code>cw_esc</code>.</p>
+
+<p>Notice what the program doesn't do: it doesn't free the string
+<code>cw_esc</code> returned. Memory in cworker lasts until the request
+ends, and then all of it goes at once. Chapter 6 has the details.</p>
+
+<p>The query string is read the same way, with <code>cw_query</code>. For
+<code>/search?q=c+programming</code>, <code>cw_query(req, "q")</code> is
+<code>"c programming"</code>. A parameter that isn't there gives
+<code>NULL</code>, which <code>cw_esc</code> treats as an empty string.</p>
+
+<h2>Forms</h2>
+
+<p>Here is a page with a form, and a handler for what it posts:</p>
+
+<pre>static void form(cw_req *req, cw_res *res)
+{
+    cw_puts(res, "<form method=post action=/greet>"
+                 "<input name=name> <button>Greet me</button>"
+                 "</form>");
+}
+
+static void greet_post(cw_req *req, cw_res *res)
+{
+    const char *name = cw_form(req, "name");
+
+    if (name == NULL || *name == '\0') {
+        cw_redirect(res, 303, "/form");
+        return;
+    }
+    cw_redirect(res, 303, cw_sprintf("/hello/%s", cw_url_encode(name)));
+}
+
+int main(void)
+{
+    cw_get("/", hello);
+    cw_get("/hello/:name", greet);
+    cw_get("/form", form);
+    cw_post("/greet", greet_post);
+    return cw_run();
+}</pre>
+
+<p><code>cw_post</code> adds a route for POST requests, and
+<code>cw_form</code> reads a field of the form. The handler answers with a
+redirect: status 303 tells the browser to load the new location with a
+GET, so reloading the page doesn't post the form again.
+<code>cw_sprintf</code> builds the location, and <code>cw_url_encode</code>
+makes the name safe to put in a path.</p>
+
+<pre>$ npx cworker run -i -d name=Grace /greet
+HTTP 303 See Other
+content-type: text/html; charset=utf-8
+location: /hello/Grace</pre>
+
+<p>Given <code>-d</code>, <code>cworker run</code> sends a POST with that
+body, as a browser's form would.</p>
+
+<h2>Deploying</h2>
+
+<p>When the Worker does what you want, deploy it:</p>
+
+<pre>$ npm run deploy</pre>
+
+<p>The first time, wrangler asks you to log in to Cloudflare. Then it
+builds the program, uploads it, and prints the Worker's address, something
+like <code>https://hello.your-name.workers.dev</code>. The name comes from
+<code>wrangler.jsonc</code>. Each deploy replaces the last within a few
+seconds.</p>
+
+<p>That is all there is to it. The rest of this book fills in the details:
+the other ways to route a request, what else can be read from one, what
+can be sent back, and how it works underneath.</p>
+
+<p class=exercise>Change <code>hello</code> to answer in plain text, using
+<code>cw_text</code> instead of <code>cw_puts</code>. Check the
+<code>content-type</code> with <code>cworker run -i</code>.</p>
+
+<p class=exercise>Add a route <code>/add/:a/:b</code> that answers with the
+sum of two numbers. What should it do with <code>/add/1/x</code>?</p>
+
+<p class=exercise>Make <code>greet</code> answer with JSON when the request
+has <code>?format=json</code>. Use <code>cw_json</code> and
+<code>cw_json_str</code>.</p>
