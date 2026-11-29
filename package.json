@@ -1,0 +1,21 @@
+{
+	"name": "cworker",
+	"version": "0.1.0",
+	"description": "Write Cloudflare Workers in C",
+	"type": "module",
+	"license": "MIT",
+	"bin": {
+		"cworker": "bin/cworker.js"
+	},
+	"files": [
+		"bin",
+		"runtime",
+		"template"
+	],
+	"scripts": {
+		"test": "node --test test/*.test.js"
+	},
+	"engines": {
+		"node": ">=20"
+	}
+}

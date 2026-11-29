@@ -1,0 +1,14 @@
+{
+	"name": "{{NAME}}",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "cworker build",
+		"dev": "cworker dev",
+		"deploy": "cworker deploy"
+	},
+	"devDependencies": {
+		"cworker": "{{CWORKER_DEP}}",
+		"wrangler": "^4.0.0"
+	}
+}
