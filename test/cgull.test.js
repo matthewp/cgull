@@ -457,3 +457,11 @@ describe("crypto", async () => {
 		assert.match(await tok.text(), /^[A-Za-z0-9_-]{43} different 43$/);
 	});
 });
+
+test("an unchanged rebuild leaves build/ alone (cf dev restarts on every write)", () => {
+	const files = ["app.wasm", "worker.js", "shim.js"].map((f) => path.join(fixture, "build", f));
+	const before = files.map((f) => fs.statSync(f).mtimeMs);
+	cgull("build");
+	assert.deepEqual(files.map((f) => fs.statSync(f).mtimeMs), before);
+	assert.deepEqual(fs.readdirSync(path.join(fixture, "build")).filter((f) => f.endsWith(".tmp")), []);
+});
