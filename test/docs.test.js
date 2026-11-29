@@ -74,4 +74,7 @@ test("search, errata and tidy paths", async () => {
 	const slash = await get("/routing/");
 	assert.equal(slash.status, 301);
 	assert.equal(slash.headers.get("location"), "/routing");
+	const www = await runCgi(wasm, new Request("https://www.cgull.org/routing?x=1"));
+	assert.equal(www.status, 301);
+	assert.equal(www.headers.get("location"), "https://cgull.org/routing?x=1");
 });

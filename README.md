@@ -87,7 +87,7 @@ Appendix A covers every name in `cgull.h`. Add an entry to
 ## Documentation
 
 The full manual is `docs/`, itself a cgull program, deployed at
-https://cgull-docs.matthew-51c.workers.dev. Deploy it from `docs/` with
+https://cgull.org. Deploy it from `docs/` with
 `npm run deploy`.
 
 ## Not yet

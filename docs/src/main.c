@@ -403,9 +403,16 @@ static void not_found(cg_req *req, cg_res *res) {
 	errata_page(req, res);
 }
 
-// Drops a trailing slash, so /routing/ and /routing are one page, and lets
-// browsers and Cloudflare's cache keep pages for a while.
+// Sends www.cgull.org to cgull.org, drops a trailing slash, so /routing/
+// and /routing are one page, and lets browsers and Cloudflare's cache keep
+// pages for a while.
 static bool tidy(cg_req *req, cg_res *res) {
+	const char *host = cg_env("SERVER_NAME");
+	if (host && strcmp(host, "www.cgull.org") == 0) {
+		const char *uri = cg_env("REQUEST_URI");
+		cg_redirect(res, 301, cg_sprintf("https://cgull.org%s", uri ? uri : "/"));
+		return false;
+	}
 	const char *path = cg_path(req);
 	size_t len = strlen(path);
 	if (len > 1 && path[len - 1] == '/') {
