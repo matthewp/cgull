@@ -6,6 +6,7 @@
 #include "cgull.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -534,6 +535,309 @@ cg_fetch *cg_fetch_get(const char *url) {
 	cg_fetch *f = cg_fetch_new("GET", url);
 	cg_fetch_send(f);
 	return f;
+}
+
+// --- Bindings ------------------------------------------------------------------
+//
+// Like cg_fetch, but one import, cgull.call, for everything. Its argument
+// is a list of byte strings, each a little-endian u32 length and the bytes:
+// the operation ("kv.get", "d1", ...), the binding's name, then the
+// operation's own. It returns an id once the answer is in, and
+// cgull.result reads it: what 0 is the state (0 done, 1 not found, 2
+// failed), 1 the data, 2 the error. As with fetch_info, it returns the full
+// length and copies up to cap bytes.
+//
+// Rows (a D1 result, a KV listing) come as: u32 columns, u32 rows, each
+// column's name, then each cell as a type byte (n null, i integer, r real,
+// t text, b blob) and a string, then changes and last_row_id as two more
+// cells. Every string is a u32 length and the bytes; numbers are in
+// decimal.
+
+#ifdef __wasm__
+__attribute__((import_module("cgull"), import_name("call"))) int cg__call(const void *args, size_t len);
+__attribute__((import_module("cgull"), import_name("result"))) int
+cg__result(int id, int what, char *buf, size_t cap);
+#endif
+
+static const char *last_error;
+
+const char *cg_error(void) { return last_error; }
+
+static void arg_bytes(strbuf *b, const void *data, size_t len) {
+	uint32_t n = (uint32_t)len;
+	sb_add(b, (const char *)&n, 4);
+	if (len) sb_add(b, data, len);
+}
+
+static void arg_str(strbuf *b, const char *s) {
+	arg_bytes(b, s ? s : "", s ? strlen(s) : 0);
+}
+
+static strbuf op_start(const char *op, const char *binding) {
+	strbuf b = {0};
+	sb_add(&b, "", 0);
+	arg_str(&b, op);
+	arg_str(&b, binding);
+	return b;
+}
+
+enum { CALL_DONE, CALL_MISSING, CALL_FAILED };
+
+// Runs an operation. Returns its state; *data (if not NULL) gets the data,
+// NUL-terminated, and *len its length.
+static int call(strbuf *args, char **data, size_t *len) {
+	if (data) *data = NULL;
+	if (len) *len = 0;
+#ifdef __wasm__
+	last_error = NULL;
+	int id = cg__call(args->s, args->len);
+	int state = cg__result(id, 0, NULL, 0);
+	int what = state == CALL_FAILED ? 2 : 1;
+	int n = cg__result(id, what, NULL, 0);
+	char *buf = NULL;
+	if (n >= 0) {
+		buf = xrealloc(NULL, (size_t)n + 1);
+		cg__result(id, what, buf, (size_t)n);
+		buf[n] = 0;
+	}
+	if (state == CALL_FAILED) {
+		last_error = buf ? buf : "failed";
+	} else if (data) {
+		*data = buf;
+		if (len) *len = n > 0 ? (size_t)n : 0;
+	}
+	return state;
+#else
+	(void)args;
+	last_error = "bindings need the WebAssembly build; native builds can't use them";
+	return CALL_FAILED;
+#endif
+}
+
+typedef struct {
+	char type;
+	char *data;
+	size_t len;
+} cell;
+
+struct cg_rows {
+	int ncols, nrows;
+	char **cols;
+	cell *cells;
+	long long changes, last_id;
+};
+
+typedef struct {
+	const char *p, *end;
+	bool bad;
+} reader;
+
+static uint32_t read_u32(reader *r) {
+	uint32_t n = 0;
+	if (r->end - r->p < 4) {
+		r->bad = true;
+		return 0;
+	}
+	memcpy(&n, r->p, 4);
+	r->p += 4;
+	return n;
+}
+
+static char *read_str(reader *r, size_t *len) {
+	uint32_t n = read_u32(r);
+	if ((size_t)(r->end - r->p) < n) {
+		r->bad = true;
+		n = 0;
+	}
+	char *s = xstrndup(r->bad ? "" : r->p, n);
+	r->p += n;
+	if (len) *len = n;
+	return s;
+}
+
+static cell read_cell(reader *r) {
+	cell c = {'n', NULL, 0};
+	if (r->p >= r->end) {
+		r->bad = true;
+		return c;
+	}
+	c.type = *r->p++;
+	c.data = read_str(r, &c.len);
+	return c;
+}
+
+static cg_rows *rows_decode(const char *data, size_t len) {
+	reader r = {data, data + len, false};
+	cg_rows *rows = xrealloc(NULL, sizeof *rows);
+	*rows = (cg_rows){0};
+	rows->ncols = (int)read_u32(&r);
+	rows->nrows = (int)read_u32(&r);
+	if (r.bad || rows->ncols < 0 || rows->nrows < 0 || (size_t)rows->ncols * (size_t)rows->nrows > len) {
+		last_error = "cgull: a malformed result from the shim";
+		return NULL;
+	}
+	rows->cols = xrealloc(NULL, ((size_t)rows->ncols + 1) * sizeof *rows->cols);
+	for (int i = 0; i < rows->ncols; i++) rows->cols[i] = read_str(&r, NULL);
+	size_t n = (size_t)rows->ncols * (size_t)rows->nrows;
+	rows->cells = xrealloc(NULL, (n + 1) * sizeof *rows->cells);
+	for (size_t i = 0; i < n; i++) rows->cells[i] = read_cell(&r);
+	cell changes = read_cell(&r), last_id = read_cell(&r);
+	if (r.bad) {
+		last_error = "cgull: a malformed result from the shim";
+		return NULL;
+	}
+	rows->changes = strtoll(changes.data, NULL, 10);
+	rows->last_id = strtoll(last_id.data, NULL, 10);
+	return rows;
+}
+
+static cg_rows *call_rows(strbuf *args) {
+	char *data;
+	size_t len;
+	if (call(args, &data, &len) == CALL_FAILED) return NULL;
+	return rows_decode(data ? data : "", len);
+}
+
+// KV.
+
+const char *cg_kv_get(const char *ns, const char *key, size_t *len) {
+	strbuf a = op_start("kv.get", ns);
+	arg_str(&a, key);
+	char *data;
+	size_t n;
+	int state = call(&a, &data, &n);
+	if (len) *len = state == CALL_DONE ? n : 0;
+	return state == CALL_DONE ? data : NULL;
+}
+
+bool cg_kv_put(const char *ns, const char *key, const void *value, size_t len, long ttl) {
+	strbuf a = op_start("kv.put", ns);
+	arg_str(&a, key);
+	arg_bytes(&a, value, value ? len : 0);
+	arg_str(&a, cg_sprintf("%ld", ttl));
+	return call(&a, NULL, NULL) != CALL_FAILED;
+}
+
+bool cg_kv_delete(const char *ns, const char *key) {
+	strbuf a = op_start("kv.delete", ns);
+	arg_str(&a, key);
+	return call(&a, NULL, NULL) != CALL_FAILED;
+}
+
+cg_rows *cg_kv_list(const char *ns, const char *prefix, int limit) {
+	strbuf a = op_start("kv.list", ns);
+	arg_str(&a, prefix);
+	arg_str(&a, cg_sprintf("%d", limit));
+	return call_rows(&a);
+}
+
+// Rows.
+
+int cg_rows_count(cg_rows *r) { return r ? r->nrows : 0; }
+int cg_rows_columns(cg_rows *r) { return r ? r->ncols : 0; }
+long long cg_rows_changes(cg_rows *r) { return r ? r->changes : 0; }
+long long cg_rows_last_id(cg_rows *r) { return r ? r->last_id : 0; }
+
+const char *cg_rows_column(cg_rows *r, int i) {
+	return r && i >= 0 && i < r->ncols ? r->cols[i] : NULL;
+}
+
+static cell *find_cell(cg_rows *r, int row, const char *col) {
+	if (!r || !col || row < 0 || row >= r->nrows) return NULL;
+	for (int c = 0; c < r->ncols; c++)
+		if (strcmp(r->cols[c], col) == 0) return &r->cells[(size_t)row * (size_t)r->ncols + (size_t)c];
+	return NULL;
+}
+
+const char *cg_row_text(cg_rows *r, int row, const char *col) {
+	cell *c = find_cell(r, row, col);
+	return c && c->type != 'n' ? c->data : NULL;
+}
+
+long long cg_row_int(cg_rows *r, int row, const char *col) {
+	cell *c = find_cell(r, row, col);
+	if (!c) return 0;
+	if (c->type == 'i') return strtoll(c->data, NULL, 10);
+	if (c->type == 'r' || c->type == 't') return (long long)strtod(c->data, NULL);
+	return 0;
+}
+
+double cg_row_real(cg_rows *r, int row, const char *col) {
+	cell *c = find_cell(r, row, col);
+	return c && (c->type == 'i' || c->type == 'r' || c->type == 't') ? strtod(c->data, NULL) : 0;
+}
+
+bool cg_row_null(cg_rows *r, int row, const char *col) {
+	cell *c = find_cell(r, row, col);
+	return !c || c->type == 'n';
+}
+
+const void *cg_row_blob(cg_rows *r, int row, const char *col, size_t *len) {
+	cell *c = find_cell(r, row, col);
+	if (len) *len = c && c->type != 'n' ? c->len : 0;
+	return c && c->type != 'n' ? c->data : NULL;
+}
+
+// D1.
+
+struct cg_d1 {
+	strbuf args;
+};
+
+cg_d1 *cg_d1_prepare(const char *db, const char *sql) {
+	cg_d1 *q = xrealloc(NULL, sizeof *q);
+	q->args = op_start("d1", db);
+	arg_str(&q->args, sql);
+	return q;
+}
+
+static void bind(cg_d1 *q, char type, const void *data, size_t len) {
+	char *p = xrealloc(NULL, len + 1);
+	p[0] = type;
+	if (len) memcpy(p + 1, data, len);
+	arg_bytes(&q->args, p, len + 1);
+}
+
+void cg_d1_bind_text(cg_d1 *q, const char *s) {
+	if (s) bind(q, 't', s, strlen(s));
+	else bind(q, 'n', NULL, 0);
+}
+
+void cg_d1_bind_int(cg_d1 *q, long long n) {
+	char *s = cg_sprintf("%lld", n);
+	bind(q, 'i', s, strlen(s));
+}
+
+void cg_d1_bind_real(cg_d1 *q, double d) {
+	char *s = cg_sprintf("%.17g", d);
+	bind(q, 'r', s, strlen(s));
+}
+
+void cg_d1_bind_blob(cg_d1 *q, const void *data, size_t len) {
+	bind(q, 'b', data, data ? len : 0);
+}
+
+void cg_d1_bind_null(cg_d1 *q) {
+	bind(q, 'n', NULL, 0);
+}
+
+cg_rows *cg_d1_exec(cg_d1 *q) {
+	return call_rows(&q->args);
+}
+
+cg_rows *cg_d1_query(const char *db, const char *sql) {
+	return cg_d1_exec(cg_d1_prepare(db, sql));
+}
+
+// Anything else.
+
+const char *cg_call(const char *binding, const char *method, const char *args_json) {
+	strbuf a = op_start("call", binding);
+	arg_str(&a, method);
+	arg_str(&a, args_json && *args_json ? args_json : "[]");
+	char *data;
+	if (call(&a, &data, NULL) == CALL_FAILED) return NULL;
+	return data ? data : "null";
 }
 
 // --- Running ---------------------------------------------------------------

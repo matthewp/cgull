@@ -13,6 +13,9 @@ const char *const reference_groups[] = {
 	"Strings",
 	"The Environment",
 	"Outgoing Requests",
+	"Bindings",
+	"KV",
+	"D1 and Rows",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -192,7 +195,7 @@ const ref_entry reference[] = {
 	 "Variables come from <code>\"vars\"</code> in "
 	 "<code>wrangler.jsonc</code>, secrets from <code>wrangler secret "
 	 "put</code>. Bindings such as KV namespaces are not strings and are not "
-	 "visible. The CGI variables of Section 8.2 are here too."},
+	 "visible. The CGI variables of Section 9.2 are here too."},
 	{"cg_log", "The Environment", "void cg_log(const char *fmt, ...);",
 	 "Writes a formatted line, with a newline added, to standard error, "
 	 "which goes to the Worker's logs (<code>wrangler tail</code>, or the "
@@ -243,6 +246,64 @@ const ref_entry reference[] = {
 	{"cg_fetch_get", "Outgoing Requests", "cg_fetch *cg_fetch_get(const char *url);",
 	 "<code>cg_fetch_new(\"GET\", url)</code> and <code>cg_fetch_send</code> "
 	 "in one. Check the result with <code>cg_fetch_status</code>."},
+
+	// --- Bindings
+	{"cg_error", "Bindings", "const char *cg_error(void);",
+	 "Why the last binding call failed, or <code>NULL</code> if it succeeded. Every binding call sets it, so read it straight after the call. A <code>cg_kv_get</code> of a missing key leaves it <code>NULL</code>. Meant for logs."},
+	{"cg_call", "Bindings", "const char *cg_call(const char *binding, const char *method, const char *args_json);",
+	 "Calls <code>env[binding][method](...)</code> with the arguments in <code>args_json</code>, a JSON array (<code>NULL</code> for none), waits for the result, and returns it as JSON: <code>\"null\"</code> if it returned nothing. <code>NULL</code> on failure, with <code>cg_error</code> saying why. For Workers AI, Queues and other bindings without functions of their own; see Section 8.5."},
+
+	// --- KV
+	{"cg_kv_get", "KV", "const char *cg_kv_get(const char *ns, const char *key, size_t *len);",
+	 "The value of <code>key</code> in the KV namespace bound as <code>ns</code>, with a <code>'\\0'</code> after it, and its length in <code>len</code> if that isn't <code>NULL</code>. <code>NULL</code> if the key isn't there (and then <code>cg_error</code> is <code>NULL</code>) or the call failed."},
+	{"cg_kv_put", "KV", "bool cg_kv_put(const char *ns, const char *key, const void *value, size_t len, long ttl);",
+	 "Stores <code>len</code> bytes under <code>key</code>. With a <code>ttl</code> above 0, KV forgets the key that many seconds later; KV's shortest is 60. Returns <code>false</code> on failure."},
+	{"cg_kv_delete", "KV", "bool cg_kv_delete(const char *ns, const char *key);",
+	 "Removes <code>key</code>. Removing a key that isn't there succeeds."},
+	{"cg_kv_list", "KV", "cg_rows *cg_kv_list(const char *ns, const char *prefix, int limit);",
+	 "Up to <code>limit</code> keys (0 for KV's default, 1000) beginning with <code>prefix</code> (<code>NULL</code> for any), in order, as rows with the columns <code>\"name\"</code> and <code>\"expiration\"</code> (a Unix time, or NULL). Only the first page; <code>NULL</code> on failure."},
+
+	// --- D1 and Rows
+	{"cg_d1", "D1 and Rows", "typedef struct cg_d1 cg_d1;",
+	 "A prepared D1 query, collecting the values bound to it."},
+	{"cg_d1_prepare", "D1 and Rows", "cg_d1 *cg_d1_prepare(const char *db, const char *sql);",
+	 "Starts a query on the D1 database bound as <code>db</code>. Write <code>?</code> in <code>sql</code> for each value, and bind them in order with the functions below. Nothing is sent until <code>cg_d1_exec</code>."},
+	{"cg_d1_bind_text", "D1 and Rows", "void cg_d1_bind_text(cg_d1 *q, const char *s);",
+	 "Binds the next <code>?</code> to a string; <code>NULL</code> binds NULL. The string is never part of the SQL, so it needs no escaping."},
+	{"cg_d1_bind_int", "D1 and Rows", "void cg_d1_bind_int(cg_d1 *q, long long n);",
+	 "Binds the next <code>?</code> to an integer."},
+	{"cg_d1_bind_real", "D1 and Rows", "void cg_d1_bind_real(cg_d1 *q, double d);",
+	 "Binds the next <code>?</code> to a floating-point number."},
+	{"cg_d1_bind_blob", "D1 and Rows", "void cg_d1_bind_blob(cg_d1 *q, const void *data, size_t len);",
+	 "Binds the next <code>?</code> to <code>len</code> bytes."},
+	{"cg_d1_bind_null", "D1 and Rows", "void cg_d1_bind_null(cg_d1 *q);",
+	 "Binds the next <code>?</code> to NULL."},
+	{"cg_d1_exec", "D1 and Rows", "cg_rows *cg_d1_exec(cg_d1 *q);",
+	 "Runs the query and waits for the result: the rows it selected (none, for most writes), with <code>cg_rows_changes</code> and <code>cg_rows_last_id</code> for writes. <code>NULL</code> on failure, such as a mistake in the SQL, with <code>cg_error</code> saying why."},
+	{"cg_d1_query", "D1 and Rows", "cg_rows *cg_d1_query(const char *db, const char *sql);",
+	 "<code>cg_d1_prepare</code> and <code>cg_d1_exec</code>, for SQL with nothing to bind."},
+	{"cg_rows", "D1 and Rows", "typedef struct cg_rows cg_rows;",
+	 "The result of a query or a KV listing: rows of named columns. Every function that reads it accepts <code>NULL</code>, so a failed query reads as no rows."},
+	{"cg_rows_count", "D1 and Rows", "int cg_rows_count(cg_rows *r);",
+	 "The number of rows. Rows are numbered from 0."},
+	{"cg_rows_columns", "D1 and Rows", "int cg_rows_columns(cg_rows *r);",
+	 "The number of columns. D1 gives none when no rows were selected."},
+	{"cg_rows_column", "D1 and Rows", "const char *cg_rows_column(cg_rows *r, int i);",
+	 "The name of column <code>i</code>, counting from 0, or <code>NULL</code>."},
+	{"cg_rows_changes", "D1 and Rows", "long long cg_rows_changes(cg_rows *r);",
+	 "For a write, the number of rows it changed."},
+	{"cg_rows_last_id", "D1 and Rows", "long long cg_rows_last_id(cg_rows *r);",
+	 "For an insert, the rowid of the last row inserted."},
+	{"cg_row_text", "D1 and Rows", "const char *cg_row_text(cg_rows *r, int row, const char *col);",
+	 "The value in column <code>col</code> of row <code>row</code> as text, with numbers written out; <code>NULL</code> for SQL NULL, a missing row or an unknown column."},
+	{"cg_row_int", "D1 and Rows", "long long cg_row_int(cg_rows *r, int row, const char *col);",
+	 "The value as an integer; 0 for NULL, text that isn't a number, or a missing value."},
+	{"cg_row_real", "D1 and Rows", "double cg_row_real(cg_rows *r, int row, const char *col);",
+	 "The value as a <code>double</code>; 0 when <code>cg_row_int</code> would give 0."},
+	{"cg_row_null", "D1 and Rows", "bool cg_row_null(cg_rows *r, int row, const char *col);",
+	 "Whether the value is NULL, or missing."},
+	{"cg_row_blob", "D1 and Rows", "const void *cg_row_blob(cg_rows *r, int row, const char *col, size_t *len);",
+	 "The value's bytes, and their number in <code>len</code>: for BLOB columns, which may contain <code>'\\0'</code>. <code>NULL</code> for NULL."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

@@ -148,4 +148,64 @@ const char *cg_fetch_error(cg_fetch *f);  // NULL if there was a response
 // cg_fetch_new("GET", url) and cg_fetch_send, in one.
 cg_fetch *cg_fetch_get(const char *url);
 
+// --- Bindings --------------------------------------------------------------
+//
+// KV namespaces, D1 databases and other bindings declared in wrangler.jsonc,
+// named as they are there ("CACHE", "DB"). Each call waits for the answer;
+// the program is suspended meanwhile. On failure a call returns NULL (or
+// false) and cg_error says why; a call that succeeds clears it. None of
+// this works in a native build.
+
+// Why the last binding call failed, or NULL if it didn't.
+const char *cg_error(void);
+
+// KV. A missing key gives NULL with cg_error() NULL. ttl is in seconds,
+// 0 for none (KV's minimum is 60).
+const char *cg_kv_get(const char *ns, const char *key, size_t *len);
+bool cg_kv_put(const char *ns, const char *key, const void *value, size_t len, long ttl);
+bool cg_kv_delete(const char *ns, const char *key);
+
+// The rows of a query, or the keys of a KV listing. Rows and columns count
+// from 0; a column is named. All of these accept NULL and an out-of-range
+// row or unknown column, giving NULL or 0.
+typedef struct cg_rows cg_rows;
+
+int cg_rows_count(cg_rows *r);
+int cg_rows_columns(cg_rows *r);
+const char *cg_rows_column(cg_rows *r, int i);
+// For writes: rows changed, and the rowid of the last row inserted.
+long long cg_rows_changes(cg_rows *r);
+long long cg_rows_last_id(cg_rows *r);
+// A value as text (numbers formatted; NULL for SQL NULL), as a number, or
+// as bytes.
+const char *cg_row_text(cg_rows *r, int row, const char *col);
+long long cg_row_int(cg_rows *r, int row, const char *col);
+double cg_row_real(cg_rows *r, int row, const char *col);
+bool cg_row_null(cg_rows *r, int row, const char *col);
+const void *cg_row_blob(cg_rows *r, int row, const char *col, size_t *len);
+
+// Up to limit keys (0 for KV's default of 1000) starting with prefix
+// (NULL for all), as rows with columns "name" and "expiration".
+cg_rows *cg_kv_list(const char *ns, const char *prefix, int limit);
+
+// D1. Write the SQL with ? placeholders and bind values to them in order;
+// values never become part of the SQL, so there is nothing to escape.
+typedef struct cg_d1 cg_d1;
+
+cg_d1 *cg_d1_prepare(const char *db, const char *sql);
+void cg_d1_bind_text(cg_d1 *q, const char *s);  // NULL binds NULL
+void cg_d1_bind_int(cg_d1 *q, long long n);
+void cg_d1_bind_real(cg_d1 *q, double d);
+void cg_d1_bind_blob(cg_d1 *q, const void *data, size_t len);
+void cg_d1_bind_null(cg_d1 *q);
+// Runs it. Returns the rows (none for most writes), or NULL on error.
+cg_rows *cg_d1_exec(cg_d1 *q);
+// cg_d1_prepare and cg_d1_exec, for SQL with no placeholders.
+cg_rows *cg_d1_query(const char *db, const char *sql);
+
+// Any other binding: calls env[binding][method](...args), where args is a
+// JSON array, and returns the result as JSON ("null" for nothing). For
+// Workers AI, Queues, Analytics Engine and the like.
+const char *cg_call(const char *binding, const char *method, const char *args_json);
+
 #endif

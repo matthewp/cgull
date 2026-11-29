@@ -74,6 +74,17 @@ int main(void)
   `cg_fetch_set_header`, `cg_fetch_set_body`, then `cg_fetch_send` (blocks;
   returns the status, 0 if no response). Read with `cg_fetch_body`,
   `cg_fetch_header`, `cg_fetch_error`. Not in native builds.
+- Bindings (declared in `wrangler.jsonc`, used by name; not in native
+  builds): KV with `cg_kv_get(ns, key, &len)` (NULL if missing),
+  `cg_kv_put(ns, key, value, len, ttl)`, `cg_kv_delete`, `cg_kv_list`.
+  D1 with `cg_d1_prepare(db, sql)`, `cg_d1_bind_text/int/real/blob/null`
+  for each `?`, then `cg_d1_exec(q)`, giving `cg_rows`: `cg_rows_count`,
+  `cg_row_text/int/real/null/blob(rows, i, "column")`, `cg_rows_last_id`.
+  Never build SQL from request data; bind it. Anything else (Workers AI,
+  Queues): `cg_call(binding, method, "[json args]")` returns JSON. On
+  failure these return NULL/false and `cg_error()` says why. Make tables
+  with `npx wrangler d1 migrations create/apply <db> --local`; `cgull run`
+  then uses the same local data as `cgull dev`.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
@@ -92,7 +103,7 @@ int main(void)
   `"cgull": { "ldflags": ["-Wl,-z,stack-size=1048576"] }` in `package.json`.
 - **Not available:** files (`fopen` returns NULL; compile data in with C23
   `#embed` and `"cflags": ["-std=c23"]`), sockets (use `cg_fetch` for HTTP),
-  threads, KV/D1/R2, and multipart uploads. There is no JSON parser; drop
+  threads, R2, and multipart uploads. There is no JSON parser; drop
   a single-file one such as cJSON into `src/` if you need to parse JSON.
 - **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a
   nonzero `exit` turn into a 500 for that request only, with the reason in
@@ -141,6 +152,7 @@ The manual, written like a 1980s C textbook, has everything else:
 - Responses: https://cgull.org/responses
 - Strings and memory: https://cgull.org/memory
 - The environment (vars, logs, static files, limits): https://cgull.org/environment
+- Bindings (KV, D1, cg_call): https://cgull.org/bindings
 - How it works: https://cgull.org/internals
 - Reference for every function: https://cgull.org/reference
 - Source: https://github.com/matthewp/cgull

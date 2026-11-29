@@ -1,0 +1,212 @@
+<p>A Worker reaches Cloudflare's other services, its key-value store, its
+databases, its AI models, through bindings: names in
+<code>wrangler.jsonc</code> that stand for a resource. A cgull program uses
+them by those names. This chapter covers the two that have functions of
+their own, KV and D1, and the one function that reaches all the rest.</p>
+
+<h2>Declaring Bindings</h2>
+
+<p>Bindings are declared in <code>wrangler.jsonc</code>, and the resources
+behind them are made with wrangler. A KV namespace:</p>
+
+<pre>$ npx wrangler kv namespace create CACHE</pre>
+
+<p>and a D1 database:</p>
+
+<pre>$ npx wrangler d1 create notes</pre>
+
+<p>Each command prints the lines to add to <code>wrangler.jsonc</code>:</p>
+
+<pre>"kv_namespaces": [
+    { "binding": "CACHE", "id": "<i>the id it printed</i>" }
+],
+"d1_databases": [
+    { "binding": "DB", "database_name": "notes", "database_id": "<i>the id it printed</i>" }
+]</pre>
+
+<p>The <code>binding</code> is the name the program uses:
+<code>"CACHE"</code> and <code>"DB"</code> here. Nothing else needs
+declaring on the C side.</p>
+
+<p>Every call in this chapter waits for its answer. The program is
+suspended while it waits, as for <code>cg_fetch</code>, so the time costs
+no CPU. Cloudflare limits how many operations one request may make, and
+none of this works in a native build.</p>
+
+<h2>KV</h2>
+
+<p>KV stores values under string keys. It is fast to read anywhere in the
+world, and suits things read far more often than written: settings,
+cached pages, sessions.</p>
+
+<pre>static void visit(cg_req *req, cg_res *res)
+{
+    const char *seen = cg_kv_get("CACHE", "visits", NULL);
+    long n = seen ? atol(seen) + 1 : 1;
+    const char *text = cg_sprintf("%ld", n);
+
+    cg_kv_put("CACHE", "visits", text, strlen(text), 0);
+    cg_printf(res, "<p>Visit number %ld.</p>", n);
+}</pre>
+
+<p><code>cg_kv_get</code> returns the value, with a <code>'\0'</code> after
+it, and its length if asked; a key that isn't there gives
+<code>NULL</code>. <code>cg_kv_put</code> stores a value, which may be any
+bytes; its last argument is a lifetime in seconds after which KV forgets
+it, or 0 to keep it. <code>cg_kv_delete</code> removes a key, and
+<code>cg_kv_list</code> lists keys, all of them or those starting with a
+prefix, as rows with a <code>"name"</code> column (Section 8.4):</p>
+
+<pre>cg_rows *keys = cg_kv_list("CACHE", "session:", 0);
+
+for (int i = 0; i < cg_rows_count(keys); i++)
+    cg_printf(res, "<li>%s</li>", cg_esc(cg_row_text(keys, i, "name")));</pre>
+
+<p>KV is eventually consistent: a value written in one place can take up
+to a minute to be seen everywhere else. The counter above can lose counts
+when two visits come at once. For anything that has to be exact, use
+D1.</p>
+
+<h2>D1</h2>
+
+<p>D1 is SQLite, run by Cloudflare. A query is prepared with
+<code>?</code> where its values go, the values are bound in order, and it
+is run:</p>
+
+<pre>static void notes(cg_req *req, cg_res *res)
+{
+    cg_d1 *q = cg_d1_prepare("DB", "SELECT id, title FROM notes WHERE owner = ? ORDER BY id");
+    cg_rows *rows;
+
+    cg_d1_bind_text(q, cg_cookie(req, "user"));
+    rows = cg_d1_exec(q);
+    if (rows == NULL) {
+        cg_log("notes: %s", cg_error());
+        cg_text(res, 500, "The notes are unavailable.\n");
+        return;
+    }
+    cg_puts(res, "<ul>");
+    for (int i = 0; i < cg_rows_count(rows); i++)
+        cg_printf(res, "<li><a href=\"/notes/%lld\">%s</a></li>",
+                  cg_row_int(rows, i, "id"), cg_esc(cg_row_text(rows, i, "title")));
+    cg_puts(res, "</ul>");
+}</pre>
+
+<p>There is a bind function for each type: <code>cg_d1_bind_text</code>,
+<code>cg_d1_bind_int</code>, <code>cg_d1_bind_real</code>,
+<code>cg_d1_bind_blob</code> and <code>cg_d1_bind_null</code>. A bound value
+is never part of the SQL, so it needs no escaping, whatever the visitor
+typed. Never build SQL with <code>cg_sprintf</code> from the request;
+bind it.</p>
+
+<p>Writes go the same way. The rows that come back are empty, but they say
+what happened:</p>
+
+<pre>cg_d1 *q = cg_d1_prepare("DB", "INSERT INTO notes (owner, title) VALUES (?, ?)");
+cg_rows *r;
+
+cg_d1_bind_text(q, user);
+cg_d1_bind_text(q, cg_form(req, "title"));
+r = cg_d1_exec(q);
+if (r != NULL)
+    cg_redirect(res, 303, cg_sprintf("/notes/%lld", cg_rows_last_id(r)));</pre>
+
+<p><code>cg_rows_changes</code> gives the number of rows changed, and
+<code>cg_rows_last_id</code> the rowid of the last row inserted. For SQL
+with nothing to bind, <code>cg_d1_query("DB", sql)</code> prepares and runs
+it in one call.</p>
+
+<p>Tables are made with wrangler's migrations, files of SQL kept with the
+project:</p>
+
+<pre>$ npx wrangler d1 migrations create notes init
+$ npx wrangler d1 migrations apply notes --local     # for cgull dev and cgull run
+$ npx wrangler d1 migrations apply notes --remote    # for the deployed Worker</pre>
+
+<h2>Rows</h2>
+
+<p>A query's result, and a KV listing, is a <code>cg_rows</code>: a table
+with named columns. <code>cg_rows_count</code> gives the number of rows,
+and rows are numbered from 0. Values are read by row and column name, in
+whatever form suits:</p>
+
+<table>
+<tr><th>Function</th><th>Gives</th></tr>
+<tr><td><code>cg_row_text</code></td><td>The value as text: numbers formatted, <code>NULL</code> for SQL NULL</td></tr>
+<tr><td><code>cg_row_int</code></td><td>As a <code>long long</code>; 0 for NULL or text that isn't a number</td></tr>
+<tr><td><code>cg_row_real</code></td><td>As a <code>double</code></td></tr>
+<tr><td><code>cg_row_null</code></td><td>Whether it is NULL</td></tr>
+<tr><td><code>cg_row_blob</code></td><td>The bytes and their length, for BLOB columns</td></tr>
+</table>
+
+<p>None of them fails: a <code>NULL</code> <code>cg_rows</code>, a row out
+of range or a column that doesn't exist gives <code>NULL</code> or 0, so a
+failed query reads as an empty one. <code>cg_rows_columns</code> and
+<code>cg_rows_column</code> give the columns' names, in order. As with
+everything else, the rows last until the request ends.</p>
+
+<h2>Other Bindings</h2>
+
+<p>Every other binding, Workers AI, Queues, Analytics Engine and the like,
+is a JavaScript object with methods, and <code>cg_call</code> calls one. The
+arguments go in as a JSON array, and the result comes back as JSON:</p>
+
+<pre>const char *args = cg_sprintf("[\"@cf/meta/llama-3.1-8b-instruct\",{\"prompt\":%s}]",
+                              cg_json_str(cg_form(req, "question")));
+const char *answer = cg_call("AI", "run", args);   /* {"response":"..."} */</pre>
+
+<pre>cg_call("JOBS", "send", cg_sprintf("[{\"user\":%s}]", cg_json_str(user)));</pre>
+
+<p>The binding is declared in <code>wrangler.jsonc</code> as usual
+(<code>"ai": { "binding": "AI" }</code>, a queue producer named
+<code>JOBS</code>). A method that returns nothing gives
+<code>"null"</code>. cgull has no JSON parser, so for more than passing a
+result along, put one such as cJSON in <code>src/</code>. Results that
+aren't JSON, such as streams, can't come through
+<code>cg_call</code>.</p>
+
+<h2>Errors</h2>
+
+<p>When a binding call fails, it returns <code>NULL</code> or
+<code>false</code>, and <code>cg_error</code> says why: a mistake in the
+SQL, a binding that isn't in <code>wrangler.jsonc</code>, a method that
+doesn't exist. Every binding call that succeeds sets it back to
+<code>NULL</code>, so check it straight after the call. It is for logs, not
+for visitors.</p>
+
+<p>One case looks like a failure but isn't: <code>cg_kv_get</code> returns
+<code>NULL</code> for a key that isn't there, and then
+<code>cg_error()</code> is <code>NULL</code> too.</p>
+
+<pre>size_t len;
+const char *v = cg_kv_get("CACHE", key, &len);
+
+if (v == NULL && cg_error() != NULL)
+    cg_log("KV: %s", cg_error());   /* failed */
+else if (v == NULL)
+    v = "default";                  /* not there */</pre>
+
+<h2>Trying Them Locally</h2>
+
+<p><code>cgull dev</code> runs the Worker with local stand-ins for every
+binding, kept in <code>.wrangler/state</code>. <code>cgull run</code> uses
+the same ones: when the program uses bindings, it starts wrangler's local
+platform, which reads <code>wrangler.jsonc</code>, so</p>
+
+<pre>$ npx wrangler d1 migrations apply notes --local
+$ npx cgull run /notes</pre>
+
+<p>runs against the same local database as <code>cgull dev</code>. It takes
+a second longer to start, and also supplies the variables from
+<code>wrangler.jsonc</code>. Like <code>cg_fetch</code>, this needs Node.js
+24 or later. Workers AI and a few other bindings have no local version;
+calls to them go to Cloudflare, as wrangler's documentation explains.</p>
+
+<p class=exercise>Make a guestbook: a form that adds a name and a message
+to a D1 table, and a page that lists the last twenty.</p>
+
+<p class=exercise>Cache a slow <code>cg_fetch</code> in KV for five
+minutes, keyed by its URL.</p>
+
+<p class=exercise>Count visits exactly, with D1 and <code>UPDATE counts SET
+n = n + 1</code>. Why can't KV do this?</p>

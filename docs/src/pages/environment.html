@@ -111,7 +111,7 @@ cg_fetch_send(f);</pre>
 <p>While the request is out, the program is suspended, not waiting in a
 loop, so the time costs nothing against the Worker's CPU limit. A request
 may make several fetches, one after another; Cloudflare limits how many
-in all. Section 8.3 explains how the suspending works. It needs JavaScript
+in all. Section 9.3 explains how the suspending works. It needs JavaScript
 Promise Integration, which Workers have; to try a program that fetches
 with <code>cgull run</code>, use Node.js 24 or later. Native builds can't
 fetch: <code>cg_fetch_send</code> returns 0 with an error saying so.</p>
@@ -129,10 +129,10 @@ book's chapters are, with <code>#embed</code>.</li>
 <li><b>Threads.</b> There is one thread.</li>
 <li><b>Processes.</b> There are none to start: <code>system</code> fails,
 and <code>fork</code> and <code>exec</code> don't exist.</li>
-<li><b>Storage.</b> KV, D1 and R2 are not yet available from C.</li>
+<li><b>Storage, directly.</b> There is no disk to keep things on. KV, D1
+and Cloudflare's other services are reached as bindings, the subject of
+Chapter 8.</li>
 </ul>
-
-<p>Storage is what cgull should do next; see Section 8.5.</p>
 
 <p class=exercise>Show a different greeting depending on the time of day,
 in UTC.</p>

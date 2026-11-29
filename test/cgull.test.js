@@ -161,7 +161,7 @@ test("instances don't share memory", async () => {
 
 test("the wasm imports nothing but WASI and cgull's fetch", () => {
 	const imports = WebAssembly.Module.imports(wasm).map((i) => `${i.module}.${i.name}`);
-	for (const name of imports) assert.match(name, /^(wasi_snapshot_preview1\.|cgull\.fetch(_info)?$)/);
+	for (const name of imports) assert.match(name, /^(wasi_snapshot_preview1\.|cgull\.(fetch|fetch_info|call|result)$)/);
 });
 
 describe("cg_fetch", () => {
@@ -209,4 +209,88 @@ describe("cg_fetch", () => {
 		assert.equal(await res.text(), "status=0 error=yes echo=- len=0 body=");
 	});
 	test("after", () => server.close());
+});
+
+describe("bindings", () => {
+	// Stand-ins for Workers' KV and D1 (on Node's own SQLite), and a binding
+	// with methods for cg_call.
+	let env;
+	before(async () => {
+		const { DatabaseSync } = await import("node:sqlite");
+		const db = new DatabaseSync(":memory:");
+		const kv = new Map();
+		env = {
+			GREETING: "hi",
+			KV: {
+				async get(k, type) { assert.equal(type, "arrayBuffer"); return kv.has(k) ? kv.get(k).buffer : null; },
+				async put(k, v, opts) { kv.set(k, new Uint8Array(v)); this.lastOpts = opts; },
+				async delete(k) { kv.delete(k); },
+				async list({ prefix } = {}) {
+					return { keys: [...kv.keys()].filter((k) => !prefix || k.startsWith(prefix)).sort().map((name) => ({ name })) };
+				},
+			},
+			DB: {
+				prepare(sql) {
+					let params = [];
+					const stmt = {
+						bind(...p) { params = p.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v)); return stmt; },
+						async all() {
+							const s = db.prepare(sql);
+							if (s.columns().length) return { results: s.all(...params), meta: { changes: 0, last_row_id: 0 } };
+							const info = s.run(...params);
+							return { results: [], meta: { changes: Number(info.changes), last_row_id: Number(info.lastInsertRowid) } };
+						},
+					};
+					return stmt;
+				},
+			},
+			SVC: {
+				async add(a, b) { return { sum: a + b }; },
+				nothing() {},
+				fail() { throw new Error("it broke"); },
+			},
+		};
+	});
+	const req = (p, init) => runCgi(wasm, new Request(`https://example.com${p}`, init), env);
+	const text = async (p, init) => (await req(p, init)).text();
+
+	test("KV: put, get, list, delete, missing keys", async () => {
+		assert.equal(await text("/kv/get?k=a"), "missing, error=(none)");
+		assert.equal(await text("/kv/put?k=a&v=apple&ttl=120"), "ok");
+		assert.deepEqual(env.KV.lastOpts, { expirationTtl: 120 });
+		await text("/kv/put?k=b&v=banana");
+		assert.equal(env.KV.lastOpts, undefined);
+		assert.equal(await text("/kv/get?k=a"), "apple (5)");
+		assert.equal(await text("/kv/list"), "a;b;");
+		assert.equal(await text("/kv/list?prefix=b"), "b;");
+		assert.equal(await text("/kv/delete?k=a"), "deleted");
+		assert.equal(await text("/kv/get?k=a"), "missing, error=(none)");
+	});
+
+	test("D1: create, insert with every type, select, errors", async () => {
+		assert.equal(await text("/d1/setup"), "created");
+		const add = (body) => text("/d1/add", { method: "POST", body: new URLSearchParams(body) });
+		assert.equal(await add({ title: "first", score: "2.5" }), "changes=1 id=1");
+		assert.equal(await add({ title: "it's \"quoted\"; DROP TABLE notes" }), "changes=1 id=2");
+		assert.equal(await text("/d1/list"),
+			'2 rows, 4 columns: [1 first set 2.5 blob=3] [2 it\'s "quoted"; DROP TABLE notes null 0 blob=3] missing=NULL');
+		assert.equal(await text("/d1/bad"), "rows=NULL error=yes");
+	});
+
+	test("cg_call: any method, JSON in and out", async () => {
+		assert.equal(await text("/call?m=add&args=" + encodeURIComponent("[2,3]")), '{"sum":5}');
+		assert.equal(await text("/call?m=nothing"), "null");
+		assert.equal(await text("/call?m=fail"), "NULL: it broke");
+		assert.equal(await text("/call?m=missing"), "NULL: SVC.missing is not a function");
+	});
+
+	test("a binding that isn't there is an error, not a crash", async () => {
+		assert.match(await text("/call?b=NOPE&m=x"), /^NULL: no binding named NOPE/);
+		assert.equal(await text("/env"), "hi 42 42");
+	});
+
+	test("native builds say they can't", async () => {
+		const res = await runners.native(new Request("https://example.com/kv/get?k=a"), {});
+		assert.equal(await res.text(), "missing, error=bindings need the WebAssembly build; native builds can't use them");
+	});
 });

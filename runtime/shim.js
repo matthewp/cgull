@@ -23,12 +23,14 @@ export function stringVars(env = {}) {
 	return Object.fromEntries(Object.entries(env).filter(([, v]) => typeof v === "string"));
 }
 
-export async function runCgi(module, request, vars = {}) {
+// env is the Worker's env: its strings become environment variables, and
+// its bindings (KV, D1, ...) are what cg_kv_*, cg_d1_* and cg_call reach.
+export async function runCgi(module, request, workerEnv = {}) {
 	const body = new Uint8Array(await request.arrayBuffer());
-	const env = { ...vars, ...cgiEnv(request, body.length) };
+	const env = { ...stringVars(workerEnv), ...cgiEnv(request, body.length) };
 	let result;
 	try {
-		result = await run(module, env, body);
+		result = await run(module, env, body, workerEnv);
 	} catch (e) {
 		// A trap: abort(), a failed assert(), a bad memory access.
 		console.error(`cgull: the program crashed: ${e}`);
@@ -76,7 +78,7 @@ export function cgiEnv(request, contentLength) {
 	return env;
 }
 
-async function run(module, env, stdin) {
+async function run(module, env, stdin, bindings) {
 	const environ = Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`));
 	const out = { 1: [], 2: [] };
 	let stdinPos = 0;
@@ -201,6 +203,68 @@ async function run(module, env, stdin) {
 		},
 	};
 
+	// Bindings: see "Bindings" in cgull.c.
+	const results = [];
+	const done = (r) => results.push({ state: 0, ...r }) - 1;
+	const bindingCall = async (argsPtr, argsLen) => {
+		const args = readArgs(bytes().slice(argsPtr, argsPtr + argsLen));
+		const text = (i) => decoder.decode(args[i] ?? new Uint8Array());
+		const [op, name] = [text(0), text(1)];
+		try {
+			const b = bindings?.[name];
+			if (b == null || typeof b !== "object")
+				throw new Error(`no binding named ${name}; is it in wrangler.jsonc?`);
+			switch (op) {
+				case "kv.get": {
+					const value = await b.get(text(2), "arrayBuffer");
+					return value == null ? done({ state: 1 }) : done({ data: new Uint8Array(value) });
+				}
+				case "kv.put": {
+					const ttl = Number(text(4));
+					await b.put(text(2), args[3], ttl > 0 ? { expirationTtl: ttl } : undefined);
+					return done({});
+				}
+				case "kv.delete":
+					await b.delete(text(2));
+					return done({});
+				case "kv.list": {
+					const limit = Number(text(3));
+					const list = await b.list({ prefix: text(2) || undefined, limit: limit > 0 ? limit : undefined });
+					const rows = list.keys.map((k) => [k.name, k.expiration ?? null]);
+					return done({ data: encodeRows(["name", "expiration"], rows, 0, 0) });
+				}
+				case "d1": {
+					const params = args.slice(3).map(decodeParam);
+					const stmt = b.prepare(text(2));
+					const res = await (params.length ? stmt.bind(...params) : stmt).all();
+					const cols = res.results.length ? Object.keys(res.results[0]) : [];
+					const rows = res.results.map((row) => cols.map((c) => row[c]));
+					return done({ data: encodeRows(cols, rows, res.meta?.changes ?? 0, res.meta?.last_row_id ?? 0) });
+				}
+				case "call": {
+					const fn = b[text(2)];
+					if (typeof fn !== "function") throw new Error(`${name}.${text(2)} is not a function`);
+					const out = await fn.apply(b, JSON.parse(text(3) || "[]"));
+					return done({ data: encoder.encode(JSON.stringify(out ?? null)) });
+				}
+				default:
+					throw new Error(`unknown operation ${op}`);
+			}
+		} catch (e) {
+			return results.push({ state: 2, error: encoder.encode(String(e?.message ?? e)) }) - 1;
+		}
+	};
+	cgull.call = bindingCall;
+	cgull.result = (id, what, buf, cap) => {
+		const r = results[id];
+		if (!r) return -1;
+		if (what === 0) return r.state;
+		const piece = what === 1 ? r.data : r.error;
+		if (!piece) return -1;
+		if (cap) bytes().set(piece.subarray(0, Math.min(cap, piece.length)), buf);
+		return piece.length;
+	};
+
 	const imports = {};
 	let suspends = false;
 	for (const imp of WebAssembly.Module.imports(module)) {
@@ -209,10 +273,10 @@ async function run(module, env, stdin) {
 		if (imp.module === "wasi_snapshot_preview1" && wasi[imp.name]) {
 			ns[imp.name] = wasi[imp.name];
 		} else if (imp.module === "cgull" && cgull[imp.name]) {
-			if (imp.name === "fetch") {
+			if (imp.name === "fetch" || imp.name === "call") {
 				if (typeof WebAssembly.Suspending !== "function")
-					throw new Error("cg_fetch needs JavaScript Promise Integration (Workers, or Node.js 24 or later)");
-				ns.fetch = new WebAssembly.Suspending(cgull.fetch);
+					throw new Error("cg_fetch and bindings need JavaScript Promise Integration (Workers, or Node.js 24 or later)");
+				ns[imp.name] = new WebAssembly.Suspending(cgull[imp.name]);
 				suspends = true;
 			} else {
 				ns[imp.name] = cgull[imp.name];
@@ -234,6 +298,63 @@ async function run(module, env, stdin) {
 		code = e.code;
 	}
 	return { stdout: concat(out[1]), stderr: concat(out[2]), code };
+}
+
+// cgull.call's arguments: byte strings, each a little-endian u32 length
+// and the bytes.
+function readArgs(buf) {
+	const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+	const out = [];
+	for (let p = 0; p + 4 <= buf.length; ) {
+		const n = view.getUint32(p, true);
+		out.push(buf.subarray(p + 4, p + 4 + n));
+		p += 4 + n;
+	}
+	return out;
+}
+
+// A D1 parameter: a type byte, then the value.
+function decodeParam(arg) {
+	const value = decoder.decode(arg.subarray(1));
+	switch (String.fromCharCode(arg[0])) {
+		case "n": return null;
+		case "i":
+		case "r": return Number(value);
+		case "b": return arg.slice(1).buffer;
+		default: return value;
+	}
+}
+
+// Rows for C: see "Bindings" in cgull.c.
+function encodeRows(cols, rows, changes, lastId) {
+	const parts = [];
+	const u32 = (n) => {
+		const b = new Uint8Array(4);
+		new DataView(b.buffer).setUint32(0, n, true);
+		parts.push(b);
+	};
+	const str = (bytes) => (u32(bytes.length), parts.push(bytes));
+	const cell = (v) => {
+		let type = "t";
+		let bytes;
+		if (v == null) (type = "n"), (bytes = new Uint8Array());
+		else if (typeof v === "number") (type = Number.isInteger(v) ? "i" : "r"), (bytes = encoder.encode(String(v)));
+		else if (typeof v === "bigint") (type = "i"), (bytes = encoder.encode(String(v)));
+		else if (typeof v === "boolean") (type = "i"), (bytes = encoder.encode(v ? "1" : "0"));
+		else if (v instanceof ArrayBuffer) (type = "b"), (bytes = new Uint8Array(v));
+		else if (ArrayBuffer.isView(v)) (type = "b"), (bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+		else if (Array.isArray(v)) (type = "b"), (bytes = Uint8Array.from(v));
+		else bytes = encoder.encode(typeof v === "string" ? v : JSON.stringify(v));
+		parts.push(Uint8Array.of(type.charCodeAt(0)));
+		str(bytes);
+	};
+	u32(cols.length);
+	u32(rows.length);
+	for (const c of cols) str(encoder.encode(c));
+	for (const row of rows) for (const v of row) cell(v);
+	cell(changes);
+	cell(lastId);
+	return concat(parts);
 }
 
 function concat(chunks) {

@@ -72,6 +72,10 @@ All of it is in [`runtime/cgull.h`](runtime/cgull.h).
   `cg_fetch_set_body`, `cg_fetch_send` (blocks while the Worker waits,
   using JSPI), `cg_fetch_status`, `cg_fetch_body`, `cg_fetch_header`,
   `cg_fetch_error`, and the shortcut `cg_fetch_get(url)`.
+- **Bindings:** KV (`cg_kv_get`, `cg_kv_put`, `cg_kv_delete`,
+  `cg_kv_list`), D1 (`cg_d1_prepare`, `cg_d1_bind_*`, `cg_d1_exec`, read
+  with `cg_row_text`/`cg_row_int`/...), and `cg_call` for any other
+  binding's methods, JSON in and out. `cg_error()` says why one failed.
 - **Env and logs:** `cg_env("NAME")` reads Worker vars and secrets.
   `cg_log(...)` writes to the Worker's logs. `CGULL_VERSION` is the
   version string.
@@ -111,7 +115,7 @@ https://cgull.org. Cloudflare Workers Builds deploys it from `main`
 
 ## Not yet
 
-- KV, D1 and R2, using the same suspending machinery as `cg_fetch`.
+- R2, and service bindings and Durable Objects as `cg_fetch` addresses.
 - Streaming responses: output is buffered until the handler returns.
 - Multipart form bodies and a JSON parser.
 

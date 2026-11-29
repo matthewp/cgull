@@ -102,6 +102,71 @@ static void chain(cg_req *req, cg_res *res) {
 	cg_text(res, cg_fetch_status(b), cg_fetch_body(b, NULL));
 }
 
+// Bindings: "KV", "DB" and "SVC" in the tests; none in native builds.
+static const char *err(void) {
+	return cg_error() ? cg_error() : "(none)";
+}
+
+static void kv(cg_req *req, cg_res *res) {
+	const char *op = cg_param(req, "op"), *key = cg_query(req, "k");
+	if (strcmp(op, "put") == 0) {
+		const char *v = cg_query(req, "v");
+		bool ok = cg_kv_put("KV", key, v, strlen(v), atol(cg_query(req, "ttl") ? cg_query(req, "ttl") : "0"));
+		cg_text(res, ok ? 200 : 500, ok ? "ok" : err());
+	} else if (strcmp(op, "get") == 0) {
+		size_t len;
+		const char *v = cg_kv_get("KV", key, &len);
+		cg_text(res, 200, v ? cg_sprintf("%s (%zu)", v, len) : cg_sprintf("missing, error=%s", err()));
+	} else if (strcmp(op, "delete") == 0) {
+		cg_text(res, 200, cg_kv_delete("KV", key) ? "deleted" : err());
+	} else if (strcmp(op, "list") == 0) {
+		cg_rows *r = cg_kv_list("KV", cg_query(req, "prefix"), 0);
+		cg_set_header(res, "Content-Type", "text/plain");
+		for (int i = 0; i < cg_rows_count(r); i++) cg_printf(res, "%s;", cg_row_text(r, i, "name"));
+	}
+}
+
+static void d1(cg_req *req, cg_res *res) {
+	const char *op = cg_param(req, "op");
+	cg_set_header(res, "Content-Type", "text/plain");
+	if (strcmp(op, "setup") == 0) {
+		cg_rows *r = cg_d1_query("DB", "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, "
+		                               "score REAL, data BLOB)");
+		cg_puts(res, r ? "created" : err());
+	} else if (strcmp(op, "add") == 0) {
+		cg_d1 *q = cg_d1_prepare("DB", "INSERT INTO notes (title, score, data) VALUES (?, ?, ?)");
+		cg_d1_bind_text(q, cg_form(req, "title"));
+		const char *score = cg_form(req, "score");
+		if (score) cg_d1_bind_real(q, atof(score));
+		else cg_d1_bind_null(q);
+		cg_d1_bind_blob(q, "\0\1\2", 3);
+		cg_rows *r = cg_d1_exec(q);
+		if (!r) cg_puts(res, err());
+		else cg_printf(res, "changes=%lld id=%lld", cg_rows_changes(r), cg_rows_last_id(r));
+	} else if (strcmp(op, "list") == 0) {
+		cg_d1 *q = cg_d1_prepare("DB", "SELECT id, title, score, data FROM notes WHERE id >= ? ORDER BY id");
+		cg_d1_bind_int(q, 1);
+		cg_rows *r = cg_d1_exec(q);
+		cg_printf(res, "%d rows, %d columns:", cg_rows_count(r), cg_rows_columns(r));
+		for (int i = 0; i < cg_rows_count(r); i++) {
+			size_t len;
+			cg_row_blob(r, i, "data", &len);
+			cg_printf(res, " [%lld %s %s %g blob=%zu]", cg_row_int(r, i, "id"), cg_row_text(r, i, "title"),
+			          cg_row_null(r, i, "score") ? "null" : "set", cg_row_real(r, i, "score"), len);
+		}
+		cg_printf(res, " missing=%s", cg_row_text(r, 0, "nope") ? "?" : "NULL");
+	} else if (strcmp(op, "bad") == 0) {
+		cg_rows *r = cg_d1_query("DB", "SELEKT nonsense");
+		cg_printf(res, "rows=%s error=%s", r ? "yes" : "NULL", cg_error() ? "yes" : "no");
+	}
+}
+
+static void call_svc(cg_req *req, cg_res *res) {
+	const char *out = cg_call(cg_query(req, "b") ? cg_query(req, "b") : "SVC", cg_query(req, "m"),
+	                          cg_query(req, "args"));
+	cg_text(res, 200, out ? out : cg_sprintf("NULL: %s", err()));
+}
+
 static bool guard(cg_req *req, cg_res *res) {
 	if (strncmp(cg_path(req), "/admin", 6) != 0) return true;
 	if (cg_header(req, "authorization")) return true;
@@ -138,6 +203,9 @@ int main(void) {
 	cg_get("/admin", admin);
 	cg_get("/proxy", proxy);
 	cg_get("/chain", chain);
+	cg_get("/kv/:op", kv);
+	cg_any("/d1/:op", d1);
+	cg_get("/call", call_svc);
 	cg_not_found(missing);
 	return cg_run();
 }

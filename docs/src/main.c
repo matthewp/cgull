@@ -37,6 +37,9 @@ static const char text_memory[] = {
 static const char text_environment[] = {
 #embed "pages/environment.html"
 	, 0};
+static const char text_bindings[] = {
+#embed "pages/bindings.html"
+	, 0};
 static const char text_internals[] = {
 #embed "pages/internals.html"
 	, 0};
@@ -49,7 +52,8 @@ static chapter chapters[] = {
 	{"responses", "5", "Responses", text_responses, NULL, 0, 0},
 	{"memory", "6", "Strings and Memory", text_memory, NULL, 0, 0},
 	{"environment", "7", "The Environment", text_environment, NULL, 0, 0},
-	{"internals", "8", "How cgull Works", text_internals, NULL, 0, 0},
+	{"bindings", "8", "Bindings", text_bindings, NULL, 0, 0},
+	{"internals", "9", "How cgull Works", text_internals, NULL, 0, 0},
 	{"reference", "A", "Reference Manual", NULL, generate_reference, 0, 0},
 	{"index", NULL, "Index", NULL, generate_index, 0, 0},
 };
