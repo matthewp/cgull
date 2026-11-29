@@ -8,8 +8,7 @@ matter most. The full manual is at https://cgull.org.
 
 ## 1. Check the prerequisites
 
-- **Node.js 20 or later** (`node --version`); 24 or later if the app will
-  make outgoing requests and you want to test them with `cgull run`.
+- **Node.js 24 or later** (`node --version`).
 - **Nothing else to install.** The first build downloads wasi-sdk 33 (a
   Clang for WebAssembly, about 120 MB) into `~/.cache/wasi-sdk` by itself.
   If the machine already has it elsewhere, set `WASI_SDK_PATH`.
@@ -29,10 +28,14 @@ contains:
 
 - `src/main.c`: the program. Every `.c` file under `src/` is compiled.
 - `public/`: static files, served directly at their paths, before the C code.
-- `wrangler.jsonc`: the Worker's config. Leave `main` and `build` alone;
-  `vars`, `assets` and anything else wrangler understands are yours.
+- `cloudflare.config.ts`: the Worker's config for `cf`. Leave
+  `entrypoint` alone (it is `./build/worker.js`, which cgull writes);
+  variables (`bindings.text`), secrets (`bindings.secret()`), bindings,
+  `domains` and the rest are yours.
+- `vite.config.ts`: `plugins: [cgull(), cloudflare()]`, which compiles the
+  C before every `cf dev`/`cf build`/`cf deploy`. Leave it alone.
 - `package.json`: depends on `create-cgull` (which provides the `cgull`
-  command) and `wrangler`.
+  command), `cf`, `vite` and `@cloudflare/vite-plugin`.
 
 ## 3. Learn the API from the header
 
@@ -74,7 +77,9 @@ int main(void)
   `cg_fetch_set_header`, `cg_fetch_set_body`, then `cg_fetch_send` (blocks;
   returns the status, 0 if no response). Read with `cg_fetch_body`,
   `cg_fetch_header`, `cg_fetch_error`. Not in native builds.
-- Bindings (declared in `wrangler.jsonc`, used by name; not in native
+- Bindings (declared under `env` in `cloudflare.config.ts` with
+  `bindings.kv({ id })`, `bindings.d1({ name, id })`, `bindings.r2({ name })`,
+  used by name; not in native
   builds): KV with `cg_kv_get(ns, key, &len)` (NULL if missing),
   `cg_kv_put(ns, key, value, len, ttl)`, `cg_kv_delete`, `cg_kv_list`.
   D1 with `cg_d1_prepare(db, sql)`, `cg_d1_bind_text/int/real/blob/null`
@@ -86,9 +91,12 @@ int main(void)
   `cg_r2_serve(res, bucket, key)` (streams it, handles 304 and ranges;
   false if missing). Anything else (Workers AI,
   Queues): `cg_call(binding, method, "[json args]")` returns JSON. On
-  failure these return NULL/false and `cg_error()` says why. Make tables
-  with `npx wrangler d1 migrations create/apply <db> --local`; `cgull run`
-  then uses the same local data as `cgull dev`.
+  failure these return NULL/false and `cg_error()` says why. Create
+  resources with `npx cf kv namespaces create --title X`,
+  `npx cf d1 create --name X`, `npx cf r2 buckets create --name X`. Make
+  tables with `npx cf d1 migrations create <name>` and
+  `npx cf d1 migrations apply <database-id> --local` (drop `--local` for
+  production); `cgull run` then uses the same local data as `cf dev`.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
@@ -132,8 +140,10 @@ For memory bugs, build natively with sanitizers (needs a system C compiler):
 add `"cflags": ["-fsanitize=address,undefined", "-g"]` under `"cgull"` in
 `package.json`, run `npx cgull run --native ...`, then remove the flags.
 
-To try it in a browser, `npm run dev` serves it at http://localhost:8787
-and rebuilds when `src/` changes.
+To try it in a browser, `npm run dev` (`cf dev`) serves it at
+http://localhost:5173 and recompiles when `src/` changes. `cgull run` and
+`cf dev` both read variables from `cloudflare.config.ts` and local secret
+values from `.dev.vars`.
 
 ## 6. Deploy
 
@@ -141,9 +151,11 @@ and rebuilds when `src/` changes.
 npm run deploy
 ```
 
-The first time, wrangler asks the person to sign in to Cloudflare in a
-browser; let them do that. It prints the Worker's URL when done. Secrets go
-in with `npx wrangler secret put NAME`.
+This is `cf deploy`. If `cf` isn't signed in, the person signs in with
+`npx cf auth login`, in a browser; let them do that. It prints the
+Worker's URL when done. A new Worker's secrets must be given on its first
+deploy: `npx cf deploy --secrets-file <file>` with `NAME=value` lines.
+Later, `npx cf workers secrets update NAME --worker <name> --text <value>`.
 
 ## More
 

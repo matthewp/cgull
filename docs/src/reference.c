@@ -192,15 +192,15 @@ const ref_entry reference[] = {
 
 	// --- The Environment
 	{"cg_env", "The Environment", "const char *cg_env(const char *name);",
-	 "The value of a Worker variable or secret, or <code>NULL</code>. "
-	 "Variables come from <code>\"vars\"</code> in "
-	 "<code>wrangler.jsonc</code>, secrets from <code>wrangler secret "
-	 "put</code>. Bindings such as KV namespaces are not strings and are not "
-	 "visible. The CGI variables of Section 9.2 are here too."},
+	 "The value of a Worker variable or secret, or <code>NULL</code>: one "
+	 "declared with <code>bindings.text</code> or <code>bindings.secret</code> "
+	 "in <code>cloudflare.config.ts</code> (Section 7.1). Bindings such as KV "
+	 "namespaces are not strings and are not visible. The CGI variables of "
+	 "Section 9.2 are here too."},
 	{"cg_log", "The Environment", "void cg_log(const char *fmt, ...);",
 	 "Writes a formatted line, with a newline added, to standard error, "
-	 "which goes to the Worker's logs (<code>wrangler tail</code>, or the "
-	 "terminal running <code>cgull dev</code>)."},
+	 "which goes to the Worker's logs: the terminal running <code>cf "
+	 "dev</code>, or Workers Logs for a deployed Worker (Section 7.2)."},
 
 	// --- Outgoing Requests
 	{"cg_fetch", "Outgoing Requests", "typedef struct cg_fetch cg_fetch;",

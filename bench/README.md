@@ -8,13 +8,14 @@ headers and body.
 
 ```sh
 cd docs && npx cgull build && cd ../bench
-node compare.mjs            # identical? then both timed in Node
-cd c && npx wrangler deploy # the Book on workers.dev as cgull-bench-c
-cd ../js && npx wrangler deploy   # the twin as cgull-bench-js
+node compare.mjs                          # identical? then both timed in Node
+cd c && npm install && npx cf deploy      # the Book on workers.dev as cgull-bench-c
+cd ../js && npm install && npx cf deploy  # the twin as cgull-bench-js
 ```
 
 Both deploy the same way (workers.dev, the same static files), so only
-the language differs. Delete them afterwards with `wrangler delete`.
+the language differs. Delete them afterwards with
+`npx cf workers delete <name> --force`.
 
 ## Results (2026-11-29)
 

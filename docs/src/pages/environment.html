@@ -5,17 +5,24 @@ that is, and what isn't there.</p>
 <h2>Variables and Secrets</h2>
 
 <p>Settings that shouldn't be written into the program go in the Worker's
-variables, in <code>wrangler.jsonc</code>:</p>
+variables, declared under <code>env</code> in
+<code>cloudflare.config.ts</code>:</p>
 
-<pre>"vars": {
-    "SITE_NAME": "Ada's Notes",
-    "PAGE_SIZE": "20"
+<pre>env: {
+    SITE_NAME: bindings.text("Ada's Notes"),
+    PAGE_SIZE: bindings.text("20"),
+    API_KEY: bindings.secret(),
 }</pre>
 
-<p>and secrets, such as API keys, are set with wrangler, so they never
-appear in a file:</p>
+<p>A secret, such as an API key, is declared without its value, which
+never appears in a file you commit. Give the deployed Worker its value with
+<code>cf</code>:</p>
 
-<pre>$ npx wrangler secret put API_KEY</pre>
+<pre>$ npx cf workers secrets update API_KEY --worker <i>name</i> --text <i>value</i></pre>
+
+<p>A Worker's first deploy needs its secrets already, so the first time,
+pass them in a file: <code>cf deploy --secrets-file <i>file</i></code>,
+with <code>NAME=value</code> lines.</p>
 
 <p>The program reads either kind with <code>cg_env</code>, which returns
 <code>NULL</code> for a name that isn't set:</p>
@@ -26,11 +33,12 @@ long page_size = size ? strtol(size, NULL, 10) : 20;</pre>
 
 <p>Variables reach the program as environment variables, so
 <code>getenv</code> works as well. Only strings are passed; bindings such
-as KV namespaces are left out. <code>cgull run</code> doesn't read
-<code>wrangler.jsonc</code>, so give it the variables a handler needs with
-<code>-e NAME=value</code>. For <code>cgull dev</code>, secrets can be
-put in a file named <code>.dev.vars</code>, as <code>API_KEY=...</code>
-lines, which should not be committed.</p>
+as KV namespaces are left out. Locally, <code>cf dev</code> and
+<code>cgull run</code> take secrets' values, and any variable you want to
+change, from a file named <code>.dev.vars</code> (or <code>.env</code>), as
+<code>API_KEY=...</code> lines. The project's <code>.gitignore</code>
+leaves it out of the repository. <code>cgull run -e NAME=value</code> sets
+one for a single request.</p>
 
 <h2>Logging</h2>
 
@@ -39,9 +47,10 @@ lines, which should not be committed.</p>
 
 <pre>cg_log("signup from %s", cg_header(req, "CF-IPCountry"));</pre>
 
-<p>Under <code>cgull dev</code> the lines appear in the terminal. For a
-deployed Worker, <code>npx wrangler tail</code> shows them as requests
-arrive, and they can be kept with Workers Logs in the Cloudflare dashboard.
+<p>Under <code>cf dev</code> the lines appear in the terminal. For a
+deployed Worker, turn on observability in <code>cloudflare.config.ts</code>
+(<code>observability: { enabled: true }</code>), and the lines are kept in
+Workers Logs, in the Cloudflare dashboard, where they can be searched.
 Anything the program writes to standard error goes the same way, so
 <code>fprintf(stderr, ...)</code> works too, though without the
 newline added.</p>
@@ -56,9 +65,10 @@ headers, and they cost nothing in the program's time. Only requests for
 paths that aren't files reach the routes.</p>
 
 <p>A file and a route at the same path can't both be reached; the file
-wins. The directory is set by <code>"assets"</code> in
-<code>wrangler.jsonc</code>, and removing that line turns static files
-off. This book's stylesheet and fonts are served this way.</p>
+wins. A file named <code>_headers</code> in <code>public/</code> sets
+headers on the others, such as how long browsers may keep them. This
+book's stylesheet and fonts are served this way, with a
+<code>_headers</code> that lets browsers keep them for a year.</p>
 
 <h2>Time and Chance</h2>
 

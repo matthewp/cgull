@@ -3,13 +3,27 @@
 // in docs/:  node compare.mjs [iterations]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
 import { runCgi } from "../runtime/shim.js";
 
+// The twin imports chapters as text and JSON without attributes, as its
+// Worker build allows; teach Node the same.
+registerHooks({
+	load(url, context, next) {
+		if (/\.(html|md)$/.test(url))
+			return { format: "module", shortCircuit: true, source: `export default ${JSON.stringify(fs.readFileSync(fileURLToPath(url), "utf8"))};` };
+		if (url.endsWith(".json")) {
+			const data = JSON.parse(fs.readFileSync(fileURLToPath(url), "utf8"));
+			const named = Object.keys(data).map((k) => `export const ${k} = data[${JSON.stringify(k)}];`).join("\n");
+			return { format: "module", shortCircuit: true, source: `const data = ${JSON.stringify(data)};\nexport default data;\n${named}` };
+		}
+		return next(url, context);
+	},
+});
+
 execFileSync(process.execPath, ["js/extract-reference.mjs"], { stdio: "ignore" });
-const esbuild = new URL("../docs/node_modules/.bin/esbuild", import.meta.url).pathname;
-execFileSync(esbuild, ["js/worker.js", "--bundle", "--format=esm", "--platform=neutral",
-	"--loader:.html=text", "--loader:.md=text", "--outfile=js/dist/worker.mjs", "--log-level=warning"]);
-const { handle } = await import("./js/dist/worker.mjs");
+const { handle } = await import("./js/worker.js");
 const wasm = new WebAssembly.Module(fs.readFileSync(new URL("../docs/build/app.wasm", import.meta.url)));
 
 const pages = ["/", "/tutorial", "/cli", "/routing", "/requests", "/responses", "/memory",

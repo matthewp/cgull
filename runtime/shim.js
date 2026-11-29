@@ -241,7 +241,7 @@ async function run(module, env, stdin, bindings) {
 		try {
 			const b = bindings?.[name];
 			if (b == null || typeof b !== "object")
-				throw new Error(`no binding named ${name}; is it in wrangler.jsonc?`);
+				throw new Error(`no binding named ${name}; is it in cloudflare.config.ts?`);
 			switch (op) {
 				case "kv.get": {
 					const value = await b.get(text(2), "arrayBuffer");

@@ -13,8 +13,13 @@
 		"cgull": "bin/cgull.js",
 		"create-cgull": "bin/create-cgull.js"
 	},
+	"exports": {
+		"./vite": "./lib/vite.js",
+		"./package.json": "./package.json"
+	},
 	"files": [
 		"bin",
+		"lib",
 		"runtime",
 		"template"
 	],
@@ -25,6 +30,6 @@
 		"node": "24.22.2"
 	},
 	"engines": {
-		"node": ">=20"
+		"node": ">=24"
 	}
 }

@@ -1,39 +1,33 @@
 <p>A Worker reaches Cloudflare's other services, its key-value store, its
 databases, its AI models, through bindings: names in
-<code>wrangler.jsonc</code> that stand for a resource. A cgull program uses
+<code>cloudflare.config.ts</code> that stand for a resource. A cgull program uses
 them by those names. This chapter covers the three that have functions of
 their own, KV, D1 and R2, and the one function that reaches all the rest.</p>
 
 <h2>Declaring Bindings</h2>
 
-<p>Bindings are declared in <code>wrangler.jsonc</code>, and the resources
-behind them are made with wrangler. A KV namespace:</p>
+<p>Bindings are declared under <code>env</code> in
+<code>cloudflare.config.ts</code>, and the resources behind them are made
+with <code>cf</code>. A KV namespace, a D1 database and an R2 bucket:</p>
 
-<pre>$ npx wrangler kv namespace create CACHE</pre>
+<pre>$ npx cf kv namespaces create --title notes-cache
+$ npx cf d1 create --name notes
+$ npx cf r2 buckets create --name notes-files</pre>
 
-<p>and a D1 database:</p>
+<p>The first two print the new resource's id. Declare them, with their
+ids:</p>
 
-<pre>$ npx wrangler d1 create notes</pre>
+<pre>env: {
+    CACHE: bindings.kv({ id: "<i>the namespace's id</i>" }),
+    DB: bindings.d1({ name: "notes", id: "<i>the database's id</i>" }),
+    FILES: bindings.r2({ name: "notes-files" }),
+},</pre>
 
-<p>and an R2 bucket:</p>
-
-<pre>$ npx wrangler r2 bucket create notes-files</pre>
-
-<p>Each command prints the lines to add to <code>wrangler.jsonc</code>:</p>
-
-<pre>"kv_namespaces": [
-    { "binding": "CACHE", "id": "<i>the id it printed</i>" }
-],
-"d1_databases": [
-    { "binding": "DB", "database_name": "notes", "database_id": "<i>the id it printed</i>" }
-],
-"r2_buckets": [
-    { "binding": "FILES", "bucket_name": "notes-files" }
-]</pre>
-
-<p>The <code>binding</code> is the name the program uses:
-<code>"CACHE"</code>, <code>"DB"</code> and <code>"FILES"</code> here. Nothing else needs
-declaring on the C side.</p>
+<p>Each key is the name the program uses: <code>"CACHE"</code>,
+<code>"DB"</code> and <code>"FILES"</code> here. Nothing else needs
+declaring on the C side. A binding declared without an id is created by
+<code>cf deploy</code> the first time, but D1's migrations (Section 8.3)
+need the database's id, so it is simpler to make them yourself.</p>
 
 <p>Every call in this chapter waits for its answer. The program is
 suspended while it waits, as for <code>cg_fetch</code>, so the time costs
@@ -123,12 +117,13 @@ if (r != NULL)
 with nothing to bind, <code>cg_d1_query("DB", sql)</code> prepares and runs
 it in one call.</p>
 
-<p>Tables are made with wrangler's migrations, files of SQL kept with the
-project:</p>
+<p>Tables are made with migrations, files of SQL kept with the project in
+<code>migrations/</code>. <code>cf</code> makes a new, numbered one, and
+applies those not yet applied:</p>
 
-<pre>$ npx wrangler d1 migrations create notes init
-$ npx wrangler d1 migrations apply notes --local     # for cgull dev and cgull run
-$ npx wrangler d1 migrations apply notes --remote    # for the deployed Worker</pre>
+<pre>$ npx cf d1 migrations create init                  # migrations/0001_init.sql
+$ npx cf d1 migrations apply <i>database-id</i> --local   # for cf dev and cgull run
+$ npx cf d1 migrations apply <i>database-id</i>           # for the deployed Worker</pre>
 
 <h2>R2</h2>
 
@@ -220,9 +215,9 @@ const char *answer = cg_call("AI", "run", args);   /* {"response":"..."} */</pre
 
 <pre>cg_call("JOBS", "send", cg_sprintf("[{\"user\":%s}]", cg_json_str(user)));</pre>
 
-<p>The binding is declared in <code>wrangler.jsonc</code> as usual
-(<code>"ai": { "binding": "AI" }</code>, a queue producer named
-<code>JOBS</code>). A method that returns nothing gives
+<p>The binding is declared in <code>cloudflare.config.ts</code> as usual
+(<code>AI: bindings.ai()</code>, <code>JOBS: bindings.queue({ name: "jobs"
+})</code>). A method that returns nothing gives
 <code>"null"</code>. cgull has no JSON parser, so for more than passing a
 result along, put one such as cJSON in <code>src/</code>. Results that
 aren't JSON, such as streams, can't come through
@@ -232,7 +227,7 @@ aren't JSON, such as streams, can't come through
 
 <p>When a binding call fails, it returns <code>NULL</code> or
 <code>false</code>, and <code>cg_error</code> says why: a mistake in the
-SQL, a binding that isn't in <code>wrangler.jsonc</code>, a method that
+SQL, a binding that isn't in <code>cloudflare.config.ts</code>, a method that
 doesn't exist. Every binding call that succeeds sets it back to
 <code>NULL</code>, so check it straight after the call. It is for logs, not
 for visitors.</p>
@@ -253,19 +248,19 @@ else if (v == NULL)
 
 <h2>Trying Them Locally</h2>
 
-<p><code>cgull dev</code> runs the Worker with local stand-ins for every
-binding, kept in <code>.wrangler/state</code>. <code>cgull run</code> uses
-the same ones: when the program uses bindings, it starts wrangler's local
-platform, which reads <code>wrangler.jsonc</code>, so</p>
+<p><code>cf dev</code> runs the Worker with local stand-ins for every
+binding, kept in <code>.cloudflare/state</code>. <code>cgull run</code>
+uses the same ones: when the program uses bindings, it reads
+<code>cloudflare.config.ts</code> and starts the same local services, so</p>
 
-<pre>$ npx wrangler d1 migrations apply notes --local
+<pre>$ npx cf d1 migrations apply <i>database-id</i> --local
 $ npx cgull run /notes</pre>
 
-<p>runs against the same local database as <code>cgull dev</code>. It takes
-a second longer to start, and also supplies the variables from
-<code>wrangler.jsonc</code>. Like <code>cg_fetch</code>, this needs Node.js
-24 or later. Workers AI and a few other bindings have no local version;
-calls to them go to Cloudflare, as wrangler's documentation explains.</p>
+<p>runs against the same local database as <code>cf dev</code>, and a row
+either one adds, the other sees. It takes a second longer to start. Like
+<code>cg_fetch</code>, this needs Node.js 24 or later. Workers AI and a few
+other bindings have no local version; under <code>cf dev</code>, calls to
+them go to Cloudflare.</p>
 
 <p class=exercise>Make a guestbook: a form that adds a name and a message
 to a D1 table, and a page that lists the last twenty.</p>

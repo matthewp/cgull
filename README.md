@@ -18,8 +18,8 @@ int main(void) {
 ```sh
 npm create cgull my-app && cd my-app && npm install
 npx cgull run -i /hello/you   # one request, no server
-npm run dev                     # wrangler dev on :8787
-npm run deploy                  # wrangler deploy
+npm run dev                     # cf dev, on :5173
+npm run deploy                  # cf deploy
 ```
 
 The npm package is `create-cgull`, so that `npm create cgull` works; it
@@ -32,7 +32,10 @@ downloads wasi-sdk 33 into `~/.cache/wasi-sdk` (or uses
 A cgull program is a CGI program. `cgull build` compiles `src/**/*.c`
 with the runtime (`runtime/cgull.c`) to a WASI module, `build/app.wasm`.
 Next to it, it writes a small Worker (`build/worker.js`) and the shim it
-uses (`runtime/shim.js`).
+uses (`runtime/shim.js`). A project is an ordinary `cf` project:
+`cloudflare.config.ts` points at `build/worker.js`, and cgull's Vite
+plugin (`create-cgull/vite`) compiles the C before `cf dev`, `cf build`
+and `cf deploy`.
 
 For each request the shim starts a fresh instance of the module. The
 request goes in the CGI way, as environment variables (`REQUEST_METHOD`,

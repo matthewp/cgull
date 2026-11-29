@@ -78,8 +78,8 @@ const char *cg_form(cg_req *req, const char *name);
 // The raw body, NUL-terminated. len may be NULL.
 const char *cg_body(cg_req *req, size_t *len);
 
-// A Worker variable or secret (from wrangler.jsonc "vars" or
-// `wrangler secret put`), or NULL.
+// A Worker variable or secret (bindings.text or bindings.secret in
+// cloudflare.config.ts), or NULL.
 const char *cg_env(const char *name);
 
 // --- Response --------------------------------------------------------------
@@ -150,7 +150,7 @@ cg_fetch *cg_fetch_get(const char *url);
 
 // --- Bindings --------------------------------------------------------------
 //
-// KV namespaces, D1 databases and other bindings declared in wrangler.jsonc,
+// KV namespaces, D1 databases and other bindings declared in cloudflare.config.ts,
 // named as they are there ("CACHE", "DB"). Each call waits for the answer;
 // the program is suspended meanwhile. On failure a call returns NULL (or
 // false) and cg_error says why; a call that succeeds clears it. None of

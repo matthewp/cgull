@@ -20,9 +20,10 @@ lower case. It contains:</p>
 <table>
 <tr><td><code>src/main.c</code></td><td>The program: a page with a form, a route with a parameter, and a JSON endpoint.</td></tr>
 <tr><td><code>public/</code></td><td>Static files, served as they are (Section 7.3).</td></tr>
-<tr><td><code>wrangler.jsonc</code></td><td>The Worker's configuration.</td></tr>
-<tr><td><code>package.json</code></td><td>The dependencies, cgull and wrangler, and the scripts <code>build</code>, <code>dev</code> and <code>deploy</code>.</td></tr>
-<tr><td><code>.gitignore</code></td><td>Leaves out <code>node_modules/</code>, <code>build/</code> and <code>.wrangler/</code>.</td></tr>
+<tr><td><code>cloudflare.config.ts</code></td><td>The Worker's configuration (Section 2.6).</td></tr>
+<tr><td><code>vite.config.ts</code></td><td>Puts cgull's compiler in front of the Cloudflare build (Section 2.6).</td></tr>
+<tr><td><code>package.json</code></td><td>The dependencies, among them cgull and <code>cf</code>, and the scripts <code>build</code>, <code>dev</code> and <code>deploy</code>.</td></tr>
+<tr><td><code>.gitignore</code></td><td>Leaves out <code>node_modules/</code>, <code>build/</code>, <code>.cloudflare/</code>, and the local secrets in <code>.dev.vars</code> and <code>.env</code>.</td></tr>
 </table>
 
 <p>Run <code>npm install</code> in it before anything else.</p>
@@ -37,9 +38,9 @@ subdirectory, together with the cgull runtime, into
 <code>build/app.wasm</code>. Next to it, it writes
 <code>build/worker.js</code>, the Worker's entry point, and
 <code>build/shim.js</code>, which runs the program (Chapter 9). Don't edit
-these; they are rewritten on every build. wrangler runs <code>cgull
-build</code> by itself before <code>dev</code> and <code>deploy</code>, so
-you seldom need to.</p>
+these; they are rewritten on every build. <code>cf dev</code>,
+<code>cf build</code> and <code>cf deploy</code> run it by themselves,
+through cgull's Vite plugin, so you seldom need to.</p>
 
 <p>The compiler is called with these options, then any from
 <code>package.json</code> (Section 2.7):</p>
@@ -88,29 +89,32 @@ can read it. For any other kind of body, give its type:</p>
 $ npx cgull run -d '{"name":"Ada"}' -H 'content-type: application/json' /api/greet
 $ npx cgull run -X PUT -d @photo.jpg -H 'content-type: image/jpeg' /photos/1</pre>
 
-<p>A program that uses <code>cg_fetch</code> needs Node.js 24 or later
-for <code>cgull run</code>, and its requests really go out. The request's
-host is <code>localhost:8787</code>. Variables from
-<code>wrangler.jsonc</code> are not read; pass the ones you need with
-<code>-e</code>.</p>
+<p>The program sees the Worker's variables from
+<code>cloudflare.config.ts</code>, with any values in <code>.dev.vars</code>
+or <code>.env</code> on top, as under <code>cf dev</code>; <code>-e</code>
+overrides them. A program that uses <code>cg_fetch</code> makes its
+requests for real, and one that uses bindings gets the same local KV, D1
+and R2 data as <code>cf dev</code> (Section 8.8). The request's host is
+<code>localhost:5173</code>.</p>
 
 <h2>cgull dev and deploy</h2>
 
-<pre>cgull dev [<i>wrangler options</i>]
-cgull deploy [<i>wrangler options</i>]</pre>
+<pre>cgull dev [<i>cf options</i>]
+cgull deploy [<i>cf options</i>]</pre>
 
-<p>These run <code>wrangler dev</code> and <code>wrangler deploy</code> from
-the project's <code>node_modules</code>, passing on any options, such as
+<p>These run <code>cf dev</code> and <code>cf deploy</code> from the
+project's <code>node_modules</code>, passing on any options, such as
 <code>--port 9000</code>. <code>npm run dev</code> and <code>npm run
-deploy</code> do the same.</p>
+deploy</code> do the same, and so does running <code>cf</code>
+yourself.</p>
 
-<p><code>dev</code> serves the Worker at <code>http://localhost:8787</code>
-on workerd, the runtime Cloudflare's servers use, with the variables and
-static files from <code>wrangler.jsonc</code>. When a file in
-<code>src/</code> changes, it rebuilds and reloads. <code>deploy</code>
-builds and uploads the Worker; the first time, wrangler asks you to log in.
-For everything else wrangler can do, such as secrets, custom domains and
-logs, see Cloudflare's documentation for it.</p>
+<p><code>dev</code> serves the Worker at <code>http://localhost:5173</code>
+on workerd, the runtime Cloudflare's servers use, with the variables,
+bindings and static files the project declares. When a file in
+<code>src/</code> changes, cgull recompiles and the Worker reloads; a
+compiler error is printed, and the last good build keeps running.
+<code>deploy</code> builds and uploads the Worker, using the Cloudflare
+account <code>cf</code> is signed in to.</p>
 
 <h2>cgull setup</h2>
 
@@ -134,23 +138,41 @@ There are builds for Linux and macOS, on x86-64 and ARM.</p>
 
 <p>cgull finds the project by looking for a directory with both a
 <code>package.json</code> and a <code>src/</code>, starting from the current
-directory and going up. The <code>wrangler.jsonc</code> that <code>cgull
-new</code> writes looks like this:</p>
+directory and going up. Two files connect it to <code>cf</code>. The
+Worker is described in <code>cloudflare.config.ts</code>:</p>
 
-<pre>{
-    "name": "hello",
-    "main": "build/worker.js",
-    "compatibility_date": "2026-11-29",
-    "build": { "command": "npx cgull build", "watch_dir": "src" },
-    "assets": { "directory": "public" },
-    "vars": { "SITE_NAME": "hello" }
-}</pre>
+<pre>import { bindings, defineConfig } from "cf/config";
 
-<p><code>main</code> and <code>build</code> are what connect wrangler to
-cgull, and should be left as they are. <code>assets</code> and
-<code>vars</code> are yours to change or remove. Anything else wrangler
-understands can be added; bindings such as KV namespaces are allowed but
-can't yet be used from C.</p>
+export default defineConfig({
+    worker: {
+        name: "hello",
+        compatibilityDate: "2026-11-29",
+        entrypoint: "./build/worker.js",
+        env: {
+            SITE_NAME: bindings.text("hello"),
+        },
+    },
+});</pre>
+
+<p>and <code>vite.config.ts</code> runs cgull's compiler ahead of the
+Cloudflare build:</p>
+
+<pre>import { cloudflare } from "@cloudflare/vite-plugin";
+import { cgull } from "create-cgull/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+    plugins: [cgull(), cloudflare()],
+});</pre>
+
+<p>The <code>entrypoint</code> is the Worker cgull writes, and the
+<code>cgull()</code> plugin must come before <code>cloudflare()</code>;
+leave both as they are. <code>cgull({ debug: true })</code> builds as
+<code>cgull build --debug</code> does. Everything else in
+<code>cloudflare.config.ts</code> is yours: variables and bindings under
+<code>env</code> (Chapters 7 and 8), custom domains under
+<code>domains</code>, and whatever else <code>cf</code> supports. Static
+files go in <code>public/</code>.</p>
 
 <h2>Compiler Flags</h2>
 

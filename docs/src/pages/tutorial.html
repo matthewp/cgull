@@ -5,7 +5,7 @@ have a Worker on the internet, written in C.</p>
 
 <h2>Getting Started</h2>
 
-<p>You need Node.js 20 or later, and a Cloudflare account for deploying.
+<p>You need Node.js 24 or later, and a Cloudflare account for deploying.
 You do not need a C compiler for WebAssembly: the first time you build,
 cgull downloads wasi-sdk, a Clang set up for WebAssembly, into
 <code>~/.cache/wasi-sdk</code>. It is about 120 MB and is downloaded once.</p>
@@ -18,9 +18,10 @@ $ npm install</pre>
 
 <p>The project has a few files. <code>src/main.c</code> is the program.
 <code>public/</code> holds static files, such as a stylesheet, that are
-served without involving the program. <code>wrangler.jsonc</code> is the
-Worker's configuration, and <code>package.json</code> lists cgull and
-wrangler, Cloudflare's command for running and deploying Workers.</p>
+served without involving the program. <code>cloudflare.config.ts</code> is
+the Worker's configuration, <code>vite.config.ts</code> adds cgull's step
+to the build, and <code>package.json</code> lists cgull and
+<code>cf</code>.</p>
 
 <h2>The First Program</h2>
 
@@ -83,9 +84,9 @@ Not found: /nowhere</pre>
 
 <pre>$ npm run dev</pre>
 
-<p>It serves the Worker at <code>http://localhost:8787</code>, on the same
-runtime Cloudflare uses, and rebuilds the program whenever a file in
-<code>src/</code> changes.</p>
+<p>This is <code>cf dev</code>. It serves the Worker at
+<code>http://localhost:5173</code>, on the same runtime Cloudflare uses, and
+rebuilds the program whenever a file in <code>src/</code> changes.</p>
 
 <h2>Parameters</h2>
 
@@ -178,11 +179,12 @@ body, as a browser's form would.</p>
 
 <pre>$ npm run deploy</pre>
 
-<p>The first time, wrangler asks you to log in to Cloudflare. Then it
-builds the program, uploads it, and prints the Worker's address, something
-like <code>https://hello.your-name.workers.dev</code>. The name comes from
-<code>wrangler.jsonc</code>. Each deploy replaces the last within a few
-seconds.</p>
+<p>This is <code>cf deploy</code>, so <code>cf</code> needs to be signed in
+to your Cloudflare account. It builds the program, uploads it, and prints
+the Worker's address, something like
+<code>https://hello.your-name.workers.dev</code>. The name comes from
+<code>cloudflare.config.ts</code>. Each deploy replaces the last within a
+few seconds.</p>
 
 <p>That is all there is to it. The rest of this book fills in the details:
 the other ways to route a request, what else can be read from one, what
