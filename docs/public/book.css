@@ -335,6 +335,7 @@ body.front h2#preface { margin-top: 1.2rem; }
 	body { font-size: 17px; }
 	.bar { font-size: 0.72rem; padding: 0.7rem 1rem; }
 	.bar span a { margin-left: 0.7em; }
+	.bar .wide { display: none; }
 	p, li, dd { text-align: left; }
 	pre { padding-left: 0.8em; font-size: 0.8rem; }
 	.sheet { padding-top: 1.5rem; }

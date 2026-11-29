@@ -51,8 +51,10 @@ static chapter chapters[] = {
 };
 #define NCHAPTERS (sizeof chapters / sizeof *chapters)
 
+#define SOURCE_URL "https://github.com/matthewp/cgull"
+
 // Bump when public/book.css changes, so browsers fetch the new one.
-#define STYLE_VERSION "7"
+#define STYLE_VERSION "8"
 
 // Roughly what a page of the printed book held.
 #define PAGE_CHARS 2600
@@ -137,16 +139,19 @@ static void page_start(cg_res *res, const char *title, const char *body_class) {
 	          "<link rel=stylesheet href=\"/book.css?v=" STYLE_VERSION "\">\n"
 	          "<link rel=icon href=/favicon.svg>\n"
 	          "<body class=\"%s\">\n"
-	          "<nav class=bar><a class=home href=/>The cgull Book</a>"
+	          "<nav class=bar><a class=home href=/><span class=wide>The </span>cgull<span class=wide> Book</span></a>"
 	          "<span><a href=\"/#contents\">Contents</a> <a href=/reference>Reference</a> "
-	          "<a href=/index>Index</a></span></nav>\n",
+	          "<a href=/index>Index</a> <a href=\"" SOURCE_URL "\" target=_blank>Source</a>"
+	          "</span></nav>\n",
 	          cg_esc(title), body_class);
 }
 
 static void page_end(cg_res *res) {
 	cg_printf(res,
 	          "<p class=colophon>Set in Tinos and Courier Prime. Served by a C "
-	          "program on Cloudflare Workers, cgull %s.</p>\n</body>\n</html>\n",
+	          "program on Cloudflare Workers, cgull %s. "
+	          "<a href=\"" SOURCE_URL "\" target=_blank>Source on GitHub</a>, "
+	          "BSD licensed.</p>\n</body>\n</html>\n",
 	          CGULL_VERSION);
 }
 

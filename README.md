@@ -1,6 +1,6 @@
 # cgull
 
-Write Cloudflare Workers in C.
+Write Cloudflare Workers in C. The manual is **[The cgull Book](https://cgull.org)**.
 
 ```c
 #include <cgull.h>
@@ -97,3 +97,8 @@ https://cgull.org. Deploy it from `docs/` with
   `cg_kv_get()` that suspend the wasm while the promise settles.
 - Streaming responses: output is buffered until the handler returns.
 - Multipart form bodies and a JSON parser.
+
+## License
+
+BSD 3-Clause; see [LICENSE](LICENSE). The fonts in `docs/public/fonts` have
+their own licenses, listed in [LICENSES.md](docs/public/fonts/LICENSES.md).
