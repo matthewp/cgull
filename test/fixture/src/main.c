@@ -188,6 +188,69 @@ static void r2(cg_req *req, cg_res *res) {
 	}
 }
 
+// JSON: parses the body and describes it.
+static void json_body(cg_req *req, cg_res *res) {
+	size_t len;
+	const char *body = cg_body(req, &len);
+	cg_json_value *j = cg_json_parse(body, len);
+	cg_set_header(res, "Content-Type", "text/plain");
+	if (!j) {
+		cg_printf(res, "error: %s", cg_error());
+		return;
+	}
+	const char *path = cg_query(req, "path");
+	if (path) {
+		cg_json_value *v = cg_json_path(j, path);
+		cg_printf(res, "type=%d str=%s int=%lld real=%g bool=%d null=%d len=%d text=%s",
+		          cg_json_type(v), cg_json_str_val(v) ? cg_json_str_val(v) : "(null)", cg_json_int(v),
+		          cg_json_real(v), cg_json_bool(v), cg_json_null(v), cg_json_len(v), cg_json_text(v));
+		return;
+	}
+	for (int i = 0; i < cg_json_len(j); i++)
+		cg_printf(res, "%s=%s;", cg_json_key(j, i) ? cg_json_key(j, i) : "-", cg_json_text(cg_json_at(j, i)));
+	cg_printf(res, " whole=%s", cg_json_text(j));
+}
+
+static void encode(cg_req *req, cg_res *res) {
+	const char *s = cg_query(req, "s");
+	size_t n;
+	const char *back = cg_base64_decode(cg_query(req, "d") ? cg_query(req, "d") : cg_base64_encode(s, strlen(s)), &n);
+	cg_text(res, 200, cg_sprintf("b64=%s url=%s hex=%s back=%s (%zu)", cg_base64_encode(s, strlen(s)),
+	                             cg_base64url_encode(s, strlen(s)), cg_hex(s, strlen(s)),
+	                             back ? back : "(invalid)", n));
+}
+
+static void crypto(cg_req *req, cg_res *res) {
+	const char *op = cg_param(req, "op");
+	const char *a = cg_query(req, "a") ? cg_query(req, "a") : "", *b = cg_query(req, "b") ? cg_query(req, "b") : "";
+	unsigned char out[64];
+	cg_set_header(res, "Content-Type", "text/plain");
+	if (strcmp(op, "sha256") == 0) {
+		cg_puts(res, cg_sha256(a, strlen(a), out) ? cg_hex(out, 32) : err());
+	} else if (strcmp(op, "hmac") == 0) {
+		cg_puts(res, cg_hmac_sha256(a, strlen(a), b, strlen(b), out) ? cg_hex(out, 32) : err());
+	} else if (strcmp(op, "pbkdf2") == 0) {
+		unsigned iterations = (unsigned)atol(cg_query(req, "i"));
+		size_t n = (size_t)atol(cg_query(req, "n"));
+		cg_puts(res, cg_pbkdf2_sha256(a, b, strlen(b), iterations, out, n) ? cg_hex(out, n) : err());
+	} else if (strcmp(op, "token") == 0) {
+		const char *t1 = cg_token(32), *t2 = cg_token(32);
+		cg_printf(res, "%s %s %zu", t1, strcmp(t1, t2) ? "different" : "SAME", strlen(t1));
+	} else if (strcmp(op, "password") == 0) {
+		char *stored = cg_password_hash(a);
+		if (!stored) {
+			cg_puts(res, err());
+			return;
+		}
+		cg_printf(res, "%s right=%d wrong=%d", stored, cg_password_verify(a, stored),
+		          cg_password_verify(b, stored));
+	} else if (strcmp(op, "verify") == 0) {
+		cg_printf(res, "%d", cg_password_verify(a, b));
+	} else if (strcmp(op, "equal") == 0) {
+		cg_printf(res, "%d", strlen(a) == strlen(b) && cg_timingsafe_equal(a, b, strlen(a)));
+	}
+}
+
 static void call_svc(cg_req *req, cg_res *res) {
 	const char *out = cg_call(cg_query(req, "b") ? cg_query(req, "b") : "SVC", cg_query(req, "m"),
 	                          cg_query(req, "args"));
@@ -233,6 +296,9 @@ int main(void) {
 	cg_get("/kv/:op", kv);
 	cg_any("/d1/:op", d1);
 	cg_get("/call", call_svc);
+	cg_post("/json", json_body);
+	cg_get("/encode", encode);
+	cg_get("/crypto/:op", crypto);
 	cg_any("/r2/:op", r2);
 	cg_not_found(missing);
 	return cg_run();

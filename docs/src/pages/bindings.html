@@ -218,8 +218,8 @@ const char *answer = cg_call("AI", "run", args);   /* {"response":"..."} */</pre
 <p>The binding is declared in <code>cloudflare.config.ts</code> as usual
 (<code>AI: bindings.ai()</code>, <code>JOBS: bindings.queue({ name: "jobs"
 })</code>). A method that returns nothing gives
-<code>"null"</code>. cgull has no JSON parser, so for more than passing a
-result along, put one such as cJSON in <code>src/</code>. Results that
+<code>"null"</code>. To read the result, parse it with
+<code>cg_json_parse</code> (Section 9.1). Results that
 aren't JSON, such as streams, can't come through
 <code>cg_call</code>.</p>
 

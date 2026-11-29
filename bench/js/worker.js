@@ -13,6 +13,7 @@ import text_bindings from "../../docs/src/pages/bindings.html";
 import text_cli from "../../docs/src/pages/cli.html";
 import text_environment from "../../docs/src/pages/environment.html";
 import text_internals from "../../docs/src/pages/internals.html";
+import text_json from "../../docs/src/pages/json.html";
 import text_memory from "../../docs/src/pages/memory.html";
 import text_preface from "../../docs/src/pages/preface.html";
 import text_requests from "../../docs/src/pages/requests.html";
@@ -45,7 +46,8 @@ const chapters = [
 	{ slug: "memory", label: "6", title: "Strings and Memory", html: text_memory },
 	{ slug: "environment", label: "7", title: "The Environment", html: text_environment },
 	{ slug: "bindings", label: "8", title: "Bindings", html: text_bindings },
-	{ slug: "internals", label: "9", title: "How cgull Works", html: text_internals },
+	{ slug: "json", label: "9", title: "JSON and Cryptography", html: text_json },
+	{ slug: "internals", label: "10", title: "How cgull Works", html: text_internals },
 	{ slug: "reference", label: "A", title: "Reference Manual", html: null, generate: generate_reference },
 	{ slug: "index", label: null, title: "Index", html: null, generate: generate_index },
 ];
@@ -481,7 +483,9 @@ function compareEntries(x, y) {
 	const a = lowerAscii(x.term.slice(0, n));
 	const b = lowerAscii(y.term.slice(0, n));
 	if (a !== b) return a < b ? -1 : 1;
-	return x.term.length - y.term.length;
+	if (x.term.length !== y.term.length) return x.term.length - y.term.length;
+	if (x.page !== y.page) return x.page - y.page;
+	return x.href < y.href ? -1 : x.href > y.href ? 1 : 0;
 }
 
 function indexList(out, entries, letters) {

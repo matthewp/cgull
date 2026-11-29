@@ -99,8 +99,8 @@ as a string. A binary one may contain <code>'\0'</code> bytes of its own,
 so use <code>len</code> for it. The body can be read any number of times,
 and after <code>cg_form</code> too.</p>
 
-<p>There is no JSON parser in cgull. A small one, such as cJSON or jsmn,
-can be dropped into <code>src/</code> and will be compiled with the rest.</p>
+<p>A JSON body is read by parsing what <code>cg_body</code> gives with
+<code>cg_json_parse</code>, the subject of Section 9.1.</p>
 
 <p class=exercise>Write a handler for <code>POST /count</code> that answers
 with the number of lines in the body.</p>

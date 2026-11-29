@@ -239,6 +239,24 @@ async function run(module, env, stdin, bindings) {
 		const text = (i) => decoder.decode(args[i] ?? new Uint8Array());
 		const [op, name] = [text(0), text(1)];
 		try {
+			// WebCrypto, for cg_sha256 and friends; no binding involved.
+			if (op.startsWith("crypto.")) {
+				const subtle = crypto.subtle;
+				let out;
+				if (op === "crypto.sha256") {
+					out = await subtle.digest("SHA-256", args[2]);
+				} else if (op === "crypto.hmac-sha256") {
+					const key = await subtle.importKey("raw", args[2], { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+					out = await subtle.sign("HMAC", key, args[3]);
+				} else if (op === "crypto.pbkdf2-sha256") {
+					const key = await subtle.importKey("raw", args[2], "PBKDF2", false, ["deriveBits"]);
+					const params = { name: "PBKDF2", hash: "SHA-256", salt: args[3], iterations: Number(text(4)) };
+					out = await subtle.deriveBits(params, key, Number(text(5)));
+				} else {
+					throw new Error(`unknown operation ${op}`);
+				}
+				return done({ data: new Uint8Array(out) });
+			}
 			const b = bindings?.[name];
 			if (b == null || typeof b !== "object")
 				throw new Error(`no binding named ${name}; is it in cloudflare.config.ts?`);

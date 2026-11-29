@@ -81,6 +81,11 @@ All of it is in [`runtime/cgull.h`](runtime/cgull.h).
   `cg_r2_delete`, `cg_r2_head`, `cg_r2_list`, and `cg_r2_serve`, which
   streams an object as the response), and `cg_call` for any other
   binding's methods, JSON in and out. `cg_error()` says why one failed.
+- **JSON:** `cg_json_parse`, then `cg_json_get`/`cg_json_at`/`cg_json_path`
+  and `cg_json_str_val`/`cg_json_int`/... to read; `cg_json_text` to write.
+- **Encodings and crypto:** base64/base64url and hex; `cg_random` and
+  `cg_token`; SHA-256, HMAC-SHA256 and PBKDF2 through WebCrypto;
+  `cg_timingsafe_equal`; `cg_password_hash`/`cg_password_verify`.
 - **Env and logs:** `cg_env("NAME")` reads Worker vars and secrets.
   `cg_log(...)` writes to the Worker's logs. `CGULL_VERSION` is the
   version string.
@@ -122,7 +127,7 @@ https://cgull.org. Cloudflare Workers Builds deploys it from `main`
 
 - Service bindings and Durable Objects as `cg_fetch` addresses.
 - Streaming responses: output is buffered until the handler returns.
-- Multipart form bodies and a JSON parser.
+- Multipart form bodies.
 
 ## License
 

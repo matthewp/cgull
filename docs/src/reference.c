@@ -17,6 +17,8 @@ const char *const reference_groups[] = {
 	"KV",
 	"D1 and Rows",
 	"R2",
+	"JSON",
+	"Encodings and Crypto",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -196,7 +198,7 @@ const ref_entry reference[] = {
 	 "declared with <code>bindings.text</code> or <code>bindings.secret</code> "
 	 "in <code>cloudflare.config.ts</code> (Section 7.1). Bindings such as KV "
 	 "namespaces are not strings and are not visible. The CGI variables of "
-	 "Section 9.2 are here too."},
+	 "Section 10.2 are here too."},
 	{"cg_log", "The Environment", "void cg_log(const char *fmt, ...);",
 	 "Writes a formatted line, with a newline added, to standard error, "
 	 "which goes to the Worker's logs: the terminal running <code>cf "
@@ -319,6 +321,64 @@ const ref_entry reference[] = {
 	 "Up to <code>limit</code> objects (0 for R2's default, 1000) whose keys begin with <code>prefix</code> (<code>NULL</code> for any), in key order, as rows with the columns of <code>cg_r2_head</code>. Only the first page; <code>NULL</code> on failure."},
 	{"cg_r2_serve", "R2", "bool cg_r2_serve(cg_res *res, const char *bucket, const char *key);",
 	 "Makes the response the object itself: status 200, its content type, length and ETag, and its contents streamed from R2 by the shim, never passing through the program. Answers <code>If-None-Match</code> with 304 and <code>Range</code> with 206. Other headers set on <code>res</code> are kept. Returns <code>false</code>, changing nothing, if there is no such object."},
+
+	// --- JSON
+	{"cg_json_value", "JSON", "typedef struct cg_json_value cg_json_value;",
+	 "A JSON value in a parsed document: an object, array, string, number, boolean or null. It is opaque; read it with the functions below, all of which accept <code>NULL</code> for a value that isn't there. It lasts until the request ends."},
+	{"cg_json_kind", "JSON", "typedef enum { CG_JSON_NONE, CG_JSON_NULL, CG_JSON_BOOL, CG_JSON_NUMBER, CG_JSON_STRING, CG_JSON_ARRAY, CG_JSON_OBJECT } cg_json_kind;",
+	 "What <code>cg_json_type</code> returns. <code>CG_JSON_NONE</code> is for a <code>NULL</code> value: one that isn't there."},
+	{"cg_json_parse", "JSON", "cg_json_value *cg_json_parse(const char *s, size_t len);",
+	 "Parses <code>len</code> bytes of JSON (RFC 8259) into a tree. <code>NULL</code> if they aren't one valid JSON value, with <code>cg_error</code> saying what was wrong and at which byte. Arrays and objects may nest 200 deep."},
+	{"cg_json_type", "JSON", "cg_json_kind cg_json_type(cg_json_value *j);",
+	 "What kind of value <code>j</code> is."},
+	{"cg_json_get", "JSON", "cg_json_value *cg_json_get(cg_json_value *j, const char *key);",
+	 "The member of object <code>j</code> named <code>key</code> (the last one, if the key repeats), or <code>NULL</code>."},
+	{"cg_json_at", "JSON", "cg_json_value *cg_json_at(cg_json_value *j, int i);",
+	 "Element <code>i</code> of array <code>j</code>, counting from 0, or the <code>i</code>-th value of an object; <code>NULL</code> if there is none."},
+	{"cg_json_key", "JSON", "const char *cg_json_key(cg_json_value *j, int i);",
+	 "The <code>i</code>-th key of object <code>j</code>, in the order written, or <code>NULL</code>."},
+	{"cg_json_len", "JSON", "int cg_json_len(cg_json_value *j);",
+	 "The number of elements in an array or members in an object; 0 for anything else."},
+	{"cg_json_path", "JSON", "cg_json_value *cg_json_path(cg_json_value *j, const char *path);",
+	 "Follows a path of keys and indexes separated by dots, such as <code>\"cover.image_id\"</code> or <code>\"platforms.0.name\"</code>; an index may also be written <code>[0]</code>. <code>NULL</code> if any step isn't there."},
+	{"cg_json_str_val", "JSON", "const char *cg_json_str_val(cg_json_value *j);",
+	 "A string's value, decoded to UTF-8, or <code>NULL</code> if <code>j</code> isn't a string."},
+	{"cg_json_int", "JSON", "long long cg_json_int(cg_json_value *j);",
+	 "A number's value as an integer: exact for integers that fit, truncated otherwise. 0 if <code>j</code> isn't a number."},
+	{"cg_json_real", "JSON", "double cg_json_real(cg_json_value *j);",
+	 "A number's value as a <code>double</code>; 0 if <code>j</code> isn't a number."},
+	{"cg_json_bool", "JSON", "bool cg_json_bool(cg_json_value *j);",
+	 "<code>true</code> only if <code>j</code> is <code>true</code>."},
+	{"cg_json_null", "JSON", "bool cg_json_null(cg_json_value *j);",
+	 "<code>true</code> if <code>j</code> is <code>null</code> or isn't there."},
+	{"cg_json_text", "JSON", "char *cg_json_text(cg_json_value *j);",
+	 "<code>j</code> written as compact JSON, numbers in their shortest exact form; <code>\"null\"</code> for <code>NULL</code>."},
+
+	// --- Encodings and Crypto
+	{"cg_base64_encode", "Encodings and Crypto", "char *cg_base64_encode(const void *data, size_t len);",
+	 "<code>len</code> bytes as standard base64, with <code>+</code>, <code>/</code> and <code>=</code> padding."},
+	{"cg_base64url_encode", "Encodings and Crypto", "char *cg_base64url_encode(const void *data, size_t len);",
+	 "<code>len</code> bytes as URL-safe base64, with <code>-</code> and <code>_</code> and no padding, safe in URLs, cookies and file names."},
+	{"cg_base64_decode", "Encodings and Crypto", "void *cg_base64_decode(const char *s, size_t *len);",
+	 "Decodes base64 in either alphabet, padded or not. Returns the bytes, with a <code>'\\0'</code> after them, and stores their number in <code>len</code>; <code>NULL</code> if <code>s</code> isn't base64."},
+	{"cg_hex", "Encodings and Crypto", "char *cg_hex(const void *data, size_t len);",
+	 "<code>len</code> bytes as lower-case hexadecimal, two digits each."},
+	{"cg_random", "Encodings and Crypto", "bool cg_random(void *buf, size_t len);",
+	 "Fills <code>buf</code> with <code>len</code> random bytes from the platform's secure source. Works in every build."},
+	{"cg_token", "Encodings and Crypto", "char *cg_token(size_t len);",
+	 "<code>len</code> random bytes as base64url: an unguessable token. 32 bytes suit sessions and one-time links."},
+	{"cg_sha256", "Encodings and Crypto", "bool cg_sha256(const void *data, size_t len, unsigned char out[32]);",
+	 "Writes the SHA-256 hash of <code>len</code> bytes to <code>out</code>, using WebCrypto. Waits like a binding call; <code>false</code>, with <code>cg_error</code> saying why, on failure or in a native build."},
+	{"cg_hmac_sha256", "Encodings and Crypto", "bool cg_hmac_sha256(const void *key, size_t key_len, const void *data, size_t len, unsigned char out[32]);",
+	 "Writes the HMAC-SHA256 of <code>data</code> under <code>key</code> to <code>out</code>, using WebCrypto, as for <code>cg_sha256</code>. Compare MACs with <code>cg_timingsafe_equal</code>."},
+	{"cg_pbkdf2_sha256", "Encodings and Crypto", "bool cg_pbkdf2_sha256(const char *password, const void *salt, size_t salt_len, unsigned iterations, unsigned char *out, size_t out_len);",
+	 "Derives <code>out_len</code> bytes from a password and salt with PBKDF2-SHA256, using WebCrypto. Workers allow 1 to 100000 iterations, and so does this; outside that it returns <code>false</code>. For storing passwords, <code>cg_password_hash</code> does the rest."},
+	{"cg_timingsafe_equal", "Encodings and Crypto", "bool cg_timingsafe_equal(const void *a, const void *b, size_t len);",
+	 "Whether <code>len</code> bytes at <code>a</code> and <code>b</code> are the same, taking the same time wherever they differ. Use it, not <code>memcmp</code>, to check MACs and tokens."},
+	{"cg_password_hash", "Encodings and Crypto", "char *cg_password_hash(const char *password);",
+	 "A hash of <code>password</code> to store: PBKDF2-SHA256, 100000 iterations, a random 16-byte salt, written <code>pbkdf2-sha256$100000$<i>salt</i>$<i>hash</i></code> with base64url. <code>NULL</code> on failure."},
+	{"cg_password_verify", "Encodings and Crypto", "bool cg_password_verify(const char *password, const char *stored);",
+	 "Whether <code>password</code> matches <code>stored</code>, a hash from <code>cg_password_hash</code>, comparing in constant time. <code>false</code> for anything that isn't such a hash."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

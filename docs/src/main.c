@@ -40,6 +40,9 @@ static const char text_environment[] = {
 static const char text_bindings[] = {
 #embed "pages/bindings.html"
 	, 0};
+static const char text_json[] = {
+#embed "pages/json.html"
+	, 0};
 static const char text_internals[] = {
 #embed "pages/internals.html"
 	, 0};
@@ -53,7 +56,8 @@ static chapter chapters[] = {
 	{"memory", "6", "Strings and Memory", text_memory, NULL, 0, 0},
 	{"environment", "7", "The Environment", text_environment, NULL, 0, 0},
 	{"bindings", "8", "Bindings", text_bindings, NULL, 0, 0},
-	{"internals", "9", "How cgull Works", text_internals, NULL, 0, 0},
+	{"json", "9", "JSON and Cryptography", text_json, NULL, 0, 0},
+	{"internals", "10", "How cgull Works", text_internals, NULL, 0, 0},
 	{"reference", "A", "Reference Manual", NULL, generate_reference, 0, 0},
 	{"index", NULL, "Index", NULL, generate_index, 0, 0},
 };
@@ -316,7 +320,10 @@ static int compare_entries(const void *a, const void *b) {
 	const index_entry *x = a, *y = b;
 	int n = x->term_len < y->term_len ? x->term_len : y->term_len;
 	int c = strncasecmp(x->term, y->term, (size_t)n);
-	return c ? c : x->term_len - y->term_len;
+	if (c) return c;
+	if (x->term_len != y->term_len) return x->term_len - y->term_len;
+	// The same term twice (two sections called "Cookies"): in page order.
+	return x->page != y->page ? x->page - y->page : strcmp(x->href, y->href);
 }
 
 static void index_list(cg_res *res, index_entry *entries, size_t n, bool letters) {

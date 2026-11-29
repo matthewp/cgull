@@ -97,6 +97,16 @@ int main(void)
   tables with `npx cf d1 migrations create <name>` and
   `npx cf d1 migrations apply <database-id> --local` (drop `--local` for
   production); `cgull run` then uses the same local data as `cf dev`.
+- JSON: `cg_json_value *j = cg_json_parse(body, len)` (NULL + `cg_error()`
+  if invalid), then `cg_json_get(j, "key")`, `cg_json_at(j, i)`,
+  `cg_json_len`, `cg_json_key`, `cg_json_path(j, "cover.image_id")`,
+  `cg_json_str_val/int/real/bool/null/type`; all take NULL. `cg_json_text`
+  writes JSON back. (`cg_json(res, status, text)` is the response helper.)
+- Encodings and crypto: `cg_base64_encode`, `cg_base64url_encode`,
+  `cg_base64_decode`, `cg_hex`; `cg_random`, `cg_token(32)` for session
+  tokens; `cg_sha256`, `cg_hmac_sha256`, `cg_pbkdf2_sha256` (WebCrypto,
+  ≤ 100000 iterations); `cg_timingsafe_equal` for comparing MACs; and
+  `cg_password_hash(pw)` / `cg_password_verify(pw, stored)` for passwords.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
@@ -115,8 +125,7 @@ int main(void)
   `"cgull": { "ldflags": ["-Wl,-z,stack-size=1048576"] }` in `package.json`.
 - **Not available:** files (`fopen` returns NULL; compile data in with C23
   `#embed` and `"cflags": ["-std=c23"]`), sockets (use `cg_fetch` for HTTP),
-  threads, and multipart uploads (send files as the raw body instead). There is no JSON parser; drop
-  a single-file one such as cJSON into `src/` if you need to parse JSON.
+  threads, and multipart uploads (send files as the raw body instead).
 - **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a
   nonzero `exit` turn into a 500 for that request only, with the reason in
   the logs.
@@ -169,6 +178,7 @@ The manual, written like a 1980s C textbook, has everything else:
 - Strings and memory: https://cgull.org/memory
 - The environment (vars, logs, static files, limits): https://cgull.org/environment
 - Bindings (KV, D1, R2, cg_call): https://cgull.org/bindings
+- JSON, encodings and crypto: https://cgull.org/json
 - How it works: https://cgull.org/internals
 - Reference for every function: https://cgull.org/reference
 - Source: https://github.com/matthewp/cgull

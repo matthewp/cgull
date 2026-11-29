@@ -3,14 +3,23 @@
 // Nothing is freed. A program handles one request and exits, and on
 // Workers the whole instance is thrown away afterwards.
 
+// For getentropy, which strict C17 hides.
+#define _DEFAULT_SOURCE
+
 #include "cgull.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/random.h>
+#endif
 
 typedef struct {
 	char *name;
@@ -894,6 +903,513 @@ const char *cg_call(const char *binding, const char *method, const char *args_js
 	char *data;
 	if (call(&a, &data, NULL) == CALL_FAILED) return NULL;
 	return data ? data : "null";
+}
+
+// --- JSON ------------------------------------------------------------------
+
+struct cg_json_value {
+	cg_json_kind kind;
+	bool b;
+	bool is_int;
+	long long ival;
+	double num;
+	char *str;
+	size_t str_len;
+	int n;
+	cg_json_value **items;
+	char **keys;  // objects only
+};
+
+// Deep enough for any real document, shallow enough for the 64 KB stack.
+#define JSON_MAX_DEPTH 200
+
+typedef struct {
+	const char *start, *p, *end;
+	int depth;
+	const char *err;
+} jparser;
+
+static void jfail(jparser *j, const char *what) {
+	if (!j->err) j->err = cg_sprintf("JSON: %s at byte %zu", what, (size_t)(j->p - j->start));
+}
+
+static void jspace(jparser *j) {
+	while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r')) j->p++;
+}
+
+static cg_json_value *jnew(cg_json_kind kind) {
+	cg_json_value *v = xrealloc(NULL, sizeof *v);
+	*v = (cg_json_value){.kind = kind};
+	return v;
+}
+
+static int jhex4(jparser *j) {
+	if (j->end - j->p < 4) return -1;
+	int v = 0;
+	for (int i = 0; i < 4; i++) {
+		int h = hexval(j->p[i]);
+		if (h < 0) return -1;
+		v = v * 16 + h;
+	}
+	j->p += 4;
+	return v;
+}
+
+static void utf8(strbuf *b, unsigned cp) {
+	char u[4];
+	size_t n;
+	if (cp < 0x80) u[0] = (char)cp, n = 1;
+	else if (cp < 0x800) u[0] = (char)(0xc0 | cp >> 6), u[1] = (char)(0x80 | (cp & 0x3f)), n = 2;
+	else if (cp < 0x10000)
+		u[0] = (char)(0xe0 | cp >> 12), u[1] = (char)(0x80 | ((cp >> 6) & 0x3f)),
+		u[2] = (char)(0x80 | (cp & 0x3f)), n = 3;
+	else
+		u[0] = (char)(0xf0 | cp >> 18), u[1] = (char)(0x80 | ((cp >> 12) & 0x3f)),
+		u[2] = (char)(0x80 | ((cp >> 6) & 0x3f)), u[3] = (char)(0x80 | (cp & 0x3f)), n = 4;
+	sb_add(b, u, n);
+}
+
+// A string, from its opening quote. Returns false (with j->err set) if bad.
+static bool jstring(jparser *j, char **out, size_t *len) {
+	strbuf b = {0};
+	sb_add(&b, "", 0);
+	j->p++;
+	for (;;) {
+		if (j->p >= j->end) return jfail(j, "unterminated string"), false;
+		unsigned char c = (unsigned char)*j->p;
+		if (c == '"') {
+			j->p++;
+			break;
+		}
+		if (c < 0x20) return jfail(j, "control character in string"), false;
+		if (c != '\\') {
+			const char *run = j->p;
+			while (j->p < j->end && *j->p != '"' && *j->p != '\\' && (unsigned char)*j->p >= 0x20) j->p++;
+			sb_add(&b, run, (size_t)(j->p - run));
+			continue;
+		}
+		if (++j->p >= j->end) return jfail(j, "unterminated string"), false;
+		char e = *j->p++;
+		switch (e) {
+		case '"': sb_add(&b, "\"", 1); break;
+		case '\\': sb_add(&b, "\\", 1); break;
+		case '/': sb_add(&b, "/", 1); break;
+		case 'b': sb_add(&b, "\b", 1); break;
+		case 'f': sb_add(&b, "\f", 1); break;
+		case 'n': sb_add(&b, "\n", 1); break;
+		case 'r': sb_add(&b, "\r", 1); break;
+		case 't': sb_add(&b, "\t", 1); break;
+		case 'u': {
+			int cp = jhex4(j);
+			if (cp < 0) return jfail(j, "bad \\u escape"), false;
+			if (cp >= 0xd800 && cp < 0xdc00 && j->end - j->p >= 6 && j->p[0] == '\\' && j->p[1] == 'u') {
+				const char *save = j->p;
+				j->p += 2;
+				int lo = jhex4(j);
+				if (lo >= 0xdc00 && lo < 0xe000) cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+				else j->p = save;
+			}
+			// A lone surrogate becomes U+FFFD, as browsers do.
+			if (cp >= 0xd800 && cp < 0xe000) cp = 0xfffd;
+			utf8(&b, (unsigned)cp);
+			break;
+		}
+		default: return j->p--, jfail(j, "bad escape"), false;
+		}
+	}
+	*out = b.s;
+	*len = b.len;
+	return true;
+}
+
+static cg_json_value *jnumber(jparser *j) {
+	const char *s = j->p;
+	bool integral = true;
+	if (j->p < j->end && *j->p == '-') j->p++;
+	if (j->p < j->end && *j->p == '0') j->p++;
+	else if (j->p < j->end && *j->p >= '1' && *j->p <= '9')
+		while (j->p < j->end && isdigit((unsigned char)*j->p)) j->p++;
+	else return jfail(j, "bad number"), NULL;
+	if (j->p < j->end && *j->p == '.') {
+		integral = false;
+		if (++j->p >= j->end || !isdigit((unsigned char)*j->p)) return jfail(j, "bad number"), NULL;
+		while (j->p < j->end && isdigit((unsigned char)*j->p)) j->p++;
+	}
+	if (j->p < j->end && (*j->p == 'e' || *j->p == 'E')) {
+		integral = false;
+		j->p++;
+		if (j->p < j->end && (*j->p == '+' || *j->p == '-')) j->p++;
+		if (j->p >= j->end || !isdigit((unsigned char)*j->p)) return jfail(j, "bad number"), NULL;
+		while (j->p < j->end && isdigit((unsigned char)*j->p)) j->p++;
+	}
+	char *text = xstrndup(s, (size_t)(j->p - s));
+	cg_json_value *v = jnew(CG_JSON_NUMBER);
+	v->num = strtod(text, NULL);
+	if (integral) {
+		errno = 0;
+		long long n = strtoll(text, NULL, 10);
+		if (errno == 0) v->is_int = true, v->ival = n;
+	}
+	if (!v->is_int) v->ival = v->num >= 9.2e18 ? LLONG_MAX : v->num <= -9.2e18 ? LLONG_MIN : (long long)v->num;
+	return v;
+}
+
+static void jappend(cg_json_value *v, char *key, cg_json_value *item) {
+	if ((v->n & (v->n - 1)) == 0) {  // grow at powers of two
+		size_t cap = v->n ? (size_t)v->n * 2 : 4;
+		v->items = xrealloc(v->items, cap * sizeof *v->items);
+		if (v->kind == CG_JSON_OBJECT) v->keys = xrealloc(v->keys, cap * sizeof *v->keys);
+	}
+	if (v->kind == CG_JSON_OBJECT) v->keys[v->n] = key;
+	v->items[v->n++] = item;
+}
+
+static bool jword(jparser *j, const char *w) {
+	size_t n = strlen(w);
+	if ((size_t)(j->end - j->p) < n || memcmp(j->p, w, n) != 0) return false;
+	j->p += n;
+	return true;
+}
+
+static cg_json_value *jvalue(jparser *j) {
+	jspace(j);
+	if (j->p >= j->end) return jfail(j, "unexpected end"), NULL;
+	char c = *j->p;
+	if (c == '{' || c == '[') {
+		if (++j->depth > JSON_MAX_DEPTH) return jfail(j, "nested too deeply"), NULL;
+		cg_json_value *v = jnew(c == '{' ? CG_JSON_OBJECT : CG_JSON_ARRAY);
+		char close = c == '{' ? '}' : ']';
+		j->p++;
+		jspace(j);
+		if (j->p < j->end && *j->p == close) {
+			j->p++;
+			j->depth--;
+			return v;
+		}
+		for (;;) {
+			char *key = NULL;
+			size_t klen;
+			if (v->kind == CG_JSON_OBJECT) {
+				jspace(j);
+				if (j->p >= j->end || *j->p != '"') return jfail(j, "expected a key"), NULL;
+				if (!jstring(j, &key, &klen)) return NULL;
+				jspace(j);
+				if (j->p >= j->end || *j->p != ':') return jfail(j, "expected ':'"), NULL;
+				j->p++;
+			}
+			cg_json_value *item = jvalue(j);
+			if (!item) return NULL;
+			jappend(v, key, item);
+			jspace(j);
+			if (j->p < j->end && *j->p == ',') {
+				j->p++;
+				continue;
+			}
+			if (j->p < j->end && *j->p == close) {
+				j->p++;
+				break;
+			}
+			return jfail(j, v->kind == CG_JSON_OBJECT ? "expected ',' or '}'" : "expected ',' or ']'"), NULL;
+		}
+		j->depth--;
+		return v;
+	}
+	if (c == '"') {
+		cg_json_value *v = jnew(CG_JSON_STRING);
+		return jstring(j, &v->str, &v->str_len) ? v : NULL;
+	}
+	if (c == '-' || isdigit((unsigned char)c)) return jnumber(j);
+	if (jword(j, "true") || jword(j, "false")) {
+		cg_json_value *v = jnew(CG_JSON_BOOL);
+		v->b = j->p[-1] == 'e' && j->p[-2] == 'u';
+		return v;
+	}
+	if (jword(j, "null")) return jnew(CG_JSON_NULL);
+	return jfail(j, "unexpected character"), NULL;
+}
+
+cg_json_value *cg_json_parse(const char *s, size_t len) {
+	jparser j = {s ? s : "", s ? s : "", (s ? s : "") + (s ? len : 0), 0, NULL};
+	cg_json_value *v = jvalue(&j);
+	if (v) {
+		jspace(&j);
+		if (j.p < j.end) jfail(&j, "unexpected text after the value");
+	}
+	last_error = j.err;
+	return j.err ? NULL : v;
+}
+
+cg_json_kind cg_json_type(cg_json_value *j) { return j ? j->kind : CG_JSON_NONE; }
+
+int cg_json_len(cg_json_value *j) {
+	return j && (j->kind == CG_JSON_ARRAY || j->kind == CG_JSON_OBJECT) ? j->n : 0;
+}
+
+cg_json_value *cg_json_at(cg_json_value *j, int i) {
+	return i >= 0 && i < cg_json_len(j) ? j->items[i] : NULL;
+}
+
+const char *cg_json_key(cg_json_value *j, int i) {
+	return j && j->kind == CG_JSON_OBJECT && i >= 0 && i < j->n ? j->keys[i] : NULL;
+}
+
+cg_json_value *cg_json_get(cg_json_value *j, const char *key) {
+	if (!j || j->kind != CG_JSON_OBJECT || !key) return NULL;
+	for (int i = j->n - 1; i >= 0; i--)
+		if (strcmp(j->keys[i], key) == 0) return j->items[i];
+	return NULL;
+}
+
+cg_json_value *cg_json_path(cg_json_value *j, const char *path) {
+	const char *p = path ? path : "";
+	while (j && *p) {
+		if (*p == '.') {
+			p++;
+			continue;
+		}
+		bool bracket = *p == '[';
+		if (bracket) p++;
+		size_t n = strcspn(p, bracket ? "]" : ".[");
+		char *seg = xstrndup(p, n);
+		p += n;
+		if (bracket && *p == ']') p++;
+		char *end;
+		long i = strtol(seg, &end, 10);
+		if (j->kind == CG_JSON_ARRAY) j = *seg && !*end ? cg_json_at(j, (int)i) : NULL;
+		else j = cg_json_get(j, seg);
+	}
+	return j;
+}
+
+const char *cg_json_str_val(cg_json_value *j) { return j && j->kind == CG_JSON_STRING ? j->str : NULL; }
+long long cg_json_int(cg_json_value *j) { return j && j->kind == CG_JSON_NUMBER ? j->ival : 0; }
+double cg_json_real(cg_json_value *j) { return j && j->kind == CG_JSON_NUMBER ? j->num : 0; }
+bool cg_json_bool(cg_json_value *j) { return j && j->kind == CG_JSON_BOOL && j->b; }
+bool cg_json_null(cg_json_value *j) { return !j || j->kind == CG_JSON_NULL; }
+
+static void jstr_out(strbuf *b, const char *s, size_t n) {
+	sb_add(b, "\"", 1);
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+		char esc[8];
+		if (c == '"' || c == '\\') sb_add(b, "\\", 1), sb_add(b, (const char *)&s[i], 1);
+		else if (c == '\n') sb_add(b, "\\n", 2);
+		else if (c == '\r') sb_add(b, "\\r", 2);
+		else if (c == '\t') sb_add(b, "\\t", 2);
+		else if (c < 0x20) snprintf(esc, sizeof esc, "\\u%04x", c), sb_add(b, esc, 6);
+		else sb_add(b, (const char *)&s[i], 1);
+	}
+	sb_add(b, "\"", 1);
+}
+
+static void jtext(strbuf *b, cg_json_value *j) {
+	char num[32];
+	switch (cg_json_type(j)) {
+	case CG_JSON_NONE:
+	case CG_JSON_NULL: sb_add(b, "null", 4); break;
+	case CG_JSON_BOOL: j->b ? sb_add(b, "true", 4) : sb_add(b, "false", 5); break;
+	case CG_JSON_NUMBER:
+		if (j->is_int) snprintf(num, sizeof num, "%lld", j->ival);
+		else  // the shortest form that reads back as the same number
+			for (int prec = 15; prec <= 17; prec++) {
+				snprintf(num, sizeof num, "%.*g", prec, j->num);
+				if (strtod(num, NULL) == j->num) break;
+			}
+		sb_add(b, num, strlen(num));
+		break;
+	case CG_JSON_STRING: jstr_out(b, j->str, j->str_len); break;
+	case CG_JSON_ARRAY:
+	case CG_JSON_OBJECT:
+		sb_add(b, j->kind == CG_JSON_ARRAY ? "[" : "{", 1);
+		for (int i = 0; i < j->n; i++) {
+			if (i) sb_add(b, ",", 1);
+			if (j->kind == CG_JSON_OBJECT) {
+				jstr_out(b, j->keys[i], strlen(j->keys[i]));
+				sb_add(b, ":", 1);
+			}
+			jtext(b, j->items[i]);
+		}
+		sb_add(b, j->kind == CG_JSON_ARRAY ? "]" : "}", 1);
+		break;
+	}
+}
+
+char *cg_json_text(cg_json_value *j) {
+	strbuf b = {0};
+	sb_add(&b, "", 0);
+	jtext(&b, j);
+	return b.s;
+}
+
+// --- Encodings -------------------------------------------------------------
+
+static char *b64(const void *data, size_t len, const char *alphabet, bool pad) {
+	const unsigned char *d = data;
+	char *out = xrealloc(NULL, (len + 2) / 3 * 4 + 1), *o = out;
+	size_t i = 0;
+	for (; i + 2 < len; i += 3) {
+		unsigned v = (unsigned)d[i] << 16 | (unsigned)d[i + 1] << 8 | d[i + 2];
+		*o++ = alphabet[v >> 18], *o++ = alphabet[(v >> 12) & 63];
+		*o++ = alphabet[(v >> 6) & 63], *o++ = alphabet[v & 63];
+	}
+	if (i < len) {
+		unsigned v = (unsigned)d[i] << 16 | (i + 1 < len ? (unsigned)d[i + 1] << 8 : 0);
+		*o++ = alphabet[v >> 18], *o++ = alphabet[(v >> 12) & 63];
+		if (i + 1 < len) *o++ = alphabet[(v >> 6) & 63];
+		else if (pad) *o++ = '=';
+		if (pad) *o++ = '=';
+	}
+	*o = 0;
+	return out;
+}
+
+char *cg_base64_encode(const void *data, size_t len) {
+	return b64(data, len, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", true);
+}
+
+char *cg_base64url_encode(const void *data, size_t len) {
+	return b64(data, len, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", false);
+}
+
+static int b64val(char c) {
+	if (c >= 'A' && c <= 'Z') return c - 'A';
+	if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+	if (c >= '0' && c <= '9') return c - '0' + 52;
+	if (c == '+' || c == '-') return 62;
+	if (c == '/' || c == '_') return 63;
+	return -1;
+}
+
+void *cg_base64_decode(const char *s, size_t *len) {
+	if (len) *len = 0;
+	if (!s) return NULL;
+	size_t n = strlen(s);
+	while (n && s[n - 1] == '=') n--;
+	if (n % 4 == 1 || strlen(s) - n > 2) return NULL;
+	unsigned char *out = xrealloc(NULL, n / 4 * 3 + 3), *o = out;
+	unsigned acc = 0;
+	int bits = 0;
+	for (size_t i = 0; i < n; i++) {
+		int v = b64val(s[i]);
+		if (v < 0) return NULL;
+		acc = acc << 6 | (unsigned)v;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			*o++ = (unsigned char)(acc >> bits);
+			acc &= (1u << bits) - 1;
+		}
+	}
+	*o = 0;
+	if (len) *len = (size_t)(o - out);
+	return out;
+}
+
+char *cg_hex(const void *data, size_t len) {
+	static const char digits[] = "0123456789abcdef";
+	const unsigned char *d = data;
+	char *out = xrealloc(NULL, len * 2 + 1);
+	for (size_t i = 0; i < len; i++) out[2 * i] = digits[d[i] >> 4], out[2 * i + 1] = digits[d[i] & 15];
+	out[len * 2] = 0;
+	return out;
+}
+
+// --- Crypto ----------------------------------------------------------------
+
+bool cg_random(void *buf, size_t len) {
+	unsigned char *p = buf;
+	while (len) {
+		size_t n = len > 256 ? 256 : len;  // getentropy's limit
+		if (getentropy(p, n) != 0) {
+			last_error = "no secure random source";
+			return false;
+		}
+		p += n;
+		len -= n;
+	}
+	return true;
+}
+
+char *cg_token(size_t len) {
+	unsigned char *buf = xrealloc(NULL, len ? len : 1);
+	return cg_random(buf, len) ? cg_base64url_encode(buf, len) : NULL;
+}
+
+// A WebCrypto operation through cgull.call (see "Bindings"); the binding
+// name is empty. Copies the result's first out_len bytes to out.
+static bool crypto_op(strbuf *a, unsigned char *out, size_t out_len) {
+	char *data;
+	size_t n;
+	if (call(a, &data, &n) != CALL_DONE) return false;
+	if (n < out_len) {
+		last_error = "cgull: a short result from WebCrypto";
+		return false;
+	}
+	memcpy(out, data, out_len);
+	return true;
+}
+
+bool cg_sha256(const void *data, size_t len, unsigned char out[32]) {
+	strbuf a = op_start("crypto.sha256", "");
+	arg_bytes(&a, data, data ? len : 0);
+	return crypto_op(&a, out, 32);
+}
+
+bool cg_hmac_sha256(const void *key, size_t key_len, const void *data, size_t len,
+                    unsigned char out[32]) {
+	strbuf a = op_start("crypto.hmac-sha256", "");
+	arg_bytes(&a, key, key ? key_len : 0);
+	arg_bytes(&a, data, data ? len : 0);
+	return crypto_op(&a, out, 32);
+}
+
+#define PBKDF2_MAX_ITERATIONS 100000
+
+bool cg_pbkdf2_sha256(const char *password, const void *salt, size_t salt_len,
+                      unsigned iterations, unsigned char *out, size_t out_len) {
+	if (iterations < 1 || iterations > PBKDF2_MAX_ITERATIONS) {
+		last_error = "PBKDF2: Workers allow 1 to 100000 iterations";
+		return false;
+	}
+	strbuf a = op_start("crypto.pbkdf2-sha256", "");
+	arg_str(&a, password);
+	arg_bytes(&a, salt, salt ? salt_len : 0);
+	arg_str(&a, cg_sprintf("%u", iterations));
+	arg_str(&a, cg_sprintf("%zu", out_len * 8));
+	return crypto_op(&a, out, out_len);
+}
+
+bool cg_timingsafe_equal(const void *a, const void *b, size_t len) {
+	const volatile unsigned char *x = a, *y = b;
+	unsigned char diff = 0;
+	for (size_t i = 0; i < len; i++) diff |= (unsigned char)(x[i] ^ y[i]);
+	return diff == 0;
+}
+
+char *cg_password_hash(const char *password) {
+	unsigned char salt[16], hash[32];
+	if (!cg_random(salt, sizeof salt) ||
+	    !cg_pbkdf2_sha256(password, salt, sizeof salt, PBKDF2_MAX_ITERATIONS, hash, sizeof hash))
+		return NULL;
+	return cg_sprintf("pbkdf2-sha256$%d$%s$%s", PBKDF2_MAX_ITERATIONS,
+	                  cg_base64url_encode(salt, sizeof salt), cg_base64url_encode(hash, sizeof hash));
+}
+
+bool cg_password_verify(const char *password, const char *stored) {
+	const char *prefix = "pbkdf2-sha256$";
+	if (!stored || strncmp(stored, prefix, strlen(prefix)) != 0) return false;
+	char *end;
+	unsigned long iterations = strtoul(stored + strlen(prefix), &end, 10);
+	if (*end != '$') return false;
+	const char *salt_b64 = end + 1, *dollar = strchr(salt_b64, '$');
+	if (!dollar) return false;
+	size_t salt_len, want_len;
+	unsigned char *salt = cg_base64_decode(xstrndup(salt_b64, (size_t)(dollar - salt_b64)), &salt_len);
+	unsigned char *want = cg_base64_decode(dollar + 1, &want_len);
+	if (!salt || !want || !want_len || iterations > PBKDF2_MAX_ITERATIONS) return false;
+	unsigned char *got = xrealloc(NULL, want_len);
+	if (!cg_pbkdf2_sha256(password, salt, salt_len, (unsigned)iterations, got, want_len)) return false;
+	return cg_timingsafe_equal(got, want, want_len);
 }
 
 // --- Running ---------------------------------------------------------------

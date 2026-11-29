@@ -1,0 +1,160 @@
+<p>Two things nearly every web service needs and C's standard library
+lacks: reading JSON, and doing cryptography properly. cgull has both. The
+JSON parser is written in C; the cryptography is the platform's own,
+WebCrypto, reached the same way as a binding.</p>
+
+<h2>Reading JSON</h2>
+
+<p><code>cg_json_parse</code> reads a JSON document into a tree of
+<code>cg_json_value</code>s, and a handful of functions walk it. A JSON API
+reads its request body this way:</p>
+
+<pre>static void add_game(cg_req *req, cg_res *res)
+{
+    size_t len;
+    const char *body = cg_body(req, &len);
+    cg_json_value *game = cg_json_parse(body, len);
+    const char *title;
+
+    if (game == NULL) {
+        cg_json(res, 400, cg_sprintf("{\"error\":%s}", cg_json_str(cg_error())));
+        return;
+    }
+    title = cg_json_str_val(cg_json_get(game, "title"));
+    if (title == NULL) {
+        cg_json(res, 422, "{\"error\":\"a title is needed\"}");
+        return;
+    }
+    /* ... */
+}</pre>
+
+<p>The type is <code>cg_json_value</code> because <code>cg_json</code>
+was taken: it is the function that sends a JSON response (Section 5.3),
+as in the example. An invalid document gives <code>NULL</code>, and <code>cg_error</code>
+says what was wrong and where, as in <code>JSON: expected ',' or ']' at
+byte 3</code>. Everything the parser makes lasts until the request ends,
+like all cgull strings.</p>
+
+<p>The getters all accept <code>NULL</code>, and return <code>NULL</code>
+for what isn't there, so lookups chain without checks between them. Only
+the end of the chain needs one:</p>
+
+<table>
+<tr><th>Function</th><th>Gives</th></tr>
+<tr><td><code>cg_json_get(j, key)</code></td><td>An object's member</td></tr>
+<tr><td><code>cg_json_at(j, i)</code></td><td>An array's element, or an object's <i>i</i>-th value</td></tr>
+<tr><td><code>cg_json_key(j, i)</code></td><td>An object's <i>i</i>-th key</td></tr>
+<tr><td><code>cg_json_len(j)</code></td><td>How many elements or members</td></tr>
+<tr><td><code>cg_json_path(j, path)</code></td><td>A member deeper down: <code>"cover.image_id"</code>, <code>"platforms.0.name"</code> or <code>"platforms[0].name"</code></td></tr>
+<tr><td><code>cg_json_type(j)</code></td><td>What it is: <code>CG_JSON_OBJECT</code>, <code>CG_JSON_STRING</code>, and so on, or <code>CG_JSON_NONE</code> for <code>NULL</code></td></tr>
+<tr><td><code>cg_json_str_val(j)</code></td><td>A string's text, or <code>NULL</code> if it isn't a string</td></tr>
+<tr><td><code>cg_json_int(j)</code>, <code>cg_json_real(j)</code></td><td>A number, or 0 if it isn't one</td></tr>
+<tr><td><code>cg_json_bool(j)</code></td><td><code>true</code> only for <code>true</code></td></tr>
+<tr><td><code>cg_json_null(j)</code></td><td><code>true</code> for <code>null</code>, and for what isn't there</td></tr>
+</table>
+
+<p>The same goes for JSON from elsewhere, such as an API's answer to
+<code>cg_fetch</code>:</p>
+
+<pre>cg_json_value *games = cg_json_parse(cg_fetch_body(f, &len), len);
+
+for (int i = 0; i < cg_json_len(games); i++) {
+    cg_json_value *g = cg_json_at(games, i);
+
+    cg_printf(res, "<li>%s <img src=\"/covers/%s.jpg\"></li>",
+              cg_esc(cg_json_str_val(cg_json_get(g, "name"))),
+              cg_url_encode(cg_json_str_val(cg_json_path(g, "cover.image_id"))));
+}</pre>
+
+<p>Integers are kept exactly, up to the limits of <code>long long</code>,
+so large ids survive. Strings are decoded, <code>\u</code> escapes
+included, to UTF-8. <code>cg_json_text</code> turns any part of the tree
+back into JSON, which is how to pass a piece of one document along in
+another:</p>
+
+<pre>cg_json(res, 200, cg_sprintf("{\"cover\":%s}", cg_json_text(cg_json_get(game, "cover"))));</pre>
+
+<p>To write JSON from scratch, build it with <code>cg_sprintf</code> and
+<code>cg_json_str</code> (Section 5.3).</p>
+
+<h2>Encodings</h2>
+
+<p>Bytes often have to travel as text: in a URL, a cookie, a header, a
+JSON string. <code>cg_base64_encode</code> gives standard base64, and
+<code>cg_base64url_encode</code> the URL-safe kind, with <code>-</code> and
+<code>_</code> and no padding, which can go in a URL or a cookie as it is.
+<code>cg_base64_decode</code> reads either, and returns <code>NULL</code>
+for anything that isn't base64. <code>cg_hex</code> writes bytes as
+lower-case hexadecimal, the usual form for a hash.</p>
+
+<pre>size_t len;
+unsigned char *avatar = cg_base64_decode(cg_json_str_val(cg_json_get(body, "avatar")), &len);</pre>
+
+<h2>Random Tokens</h2>
+
+<p><code>cg_random</code> fills a buffer with random bytes from the
+platform's secure source, and <code>cg_token</code> makes a random token
+of a given number of bytes, written in base64url. A token of 32 bytes is
+the right size for a session cookie or a link to reset a password:</p>
+
+<pre>const char *session = cg_token(32);
+
+cg_set_cookie(res, "session", session, "Path=/; HttpOnly; Secure; SameSite=Lax");</pre>
+
+<p>These work in native builds too. <code>rand</code> is no substitute:
+it is predictable, and starts the same way on every request.</p>
+
+<h2>Hashes and Signatures</h2>
+
+<p>The hash functions are the platform's own, WebCrypto, called the way a
+binding is: the program waits, without spending CPU, and in a native build
+they fail. Each writes its result into a buffer of 32 bytes and returns
+<code>false</code>, with <code>cg_error</code> saying why, if it
+couldn't.</p>
+
+<p><code>cg_sha256</code> hashes some bytes. <code>cg_hmac_sha256</code>
+signs them with a key, which is how to check that a cookie, a link or a
+webhook hasn't been tampered with:</p>
+
+<pre>unsigned char mac[32];
+const char *secret = cg_env("SIGNING_KEY");
+
+cg_hmac_sha256(secret, strlen(secret), user, strlen(user), mac);
+cg_set_cookie(res, "user", cg_sprintf("%s.%s", user, cg_base64url_encode(mac, 32)), "Path=/; HttpOnly");</pre>
+
+<p>To check a signature that comes back, compute it again and compare the
+two with <code>cg_timingsafe_equal</code>, never <code>memcmp</code>:
+<code>memcmp</code> stops at the first difference, and the time it takes
+tells an attacker how much of a forgery was right.</p>
+
+<h2>Passwords</h2>
+
+<p>A password is stored as a slow, salted hash, never as itself.
+<code>cg_password_hash</code> makes one, with PBKDF2-SHA256, a random
+salt, and 100000 iterations, the most Workers allow:</p>
+
+<pre>char *stored = cg_password_hash(cg_form(req, "password"));
+/* pbkdf2-sha256$100000$<i>salt</i>$<i>hash</i>, to keep in the database */</pre>
+
+<p>and <code>cg_password_verify</code> checks a password against it:</p>
+
+<pre>if (!cg_password_verify(cg_form(req, "password"), cg_row_text(user, 0, "password_hash"))) {
+    cg_text(res, 401, "Wrong name or password.\n");
+    return;
+}</pre>
+
+<p>The stored form says how it was made, so the number of iterations can
+change later without breaking old hashes. For other uses of key
+derivation, <code>cg_pbkdf2_sha256</code> is there underneath; it refuses
+more than 100000 iterations, as Workers do.</p>
+
+<p class=exercise>Write a JSON API with <code>GET</code> and
+<code>POST /games</code> that keeps games in D1, rejecting a body without a
+title with a 422.</p>
+
+<p class=exercise>Sign a user id into a cookie with
+<code>cg_hmac_sha256</code>, and write middleware that rejects a request
+whose cookie has been changed.</p>
+
+<p class=exercise>Make a login form with <code>cg_password_hash</code> and
+<code>cg_password_verify</code>, storing users in D1.</p>

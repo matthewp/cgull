@@ -146,6 +146,55 @@ for (const [kind, send] of Object.entries(runners)) {
 			assert.equal((await req("/bail")).status, 500);
 		});
 
+		test("JSON: parse, walk, paths, text", async () => {
+			const post = (body, q = "") => text("/json" + q, { method: "POST", body, headers: { "content-type": "application/json" } });
+			const doc = {
+				name: "Pac-Man", id: 9007199254740991, rating: 4.5, neg: -12, tiny: 1e-7, ok: true, gone: null,
+				cover: { image_id: "co1abc" }, platforms: [{ name: "Arcade" }, { name: "Atari 2600" }],
+				text: 'quote " backslash \\ tab\t nl\n é 🎮 \u0001',
+			};
+			const body = JSON.stringify(doc);
+			const summary = await post(body);
+			assert.match(summary, /^name="Pac-Man";id=9007199254740991;rating=4\.5;neg=-12;tiny=1e-07;ok=true;gone=null;/);
+			assert.deepEqual(JSON.parse(summary.slice(summary.indexOf(" whole=") + 7)), doc);
+			assert.equal(await post(body, "?path=cover.image_id"), "type=4 str=co1abc int=0 real=0 bool=0 null=0 len=0 text=\"co1abc\"");
+			assert.equal(await post(body, "?path=platforms.1.name"), 'type=4 str=Atari 2600 int=0 real=0 bool=0 null=0 len=0 text="Atari 2600"');
+			assert.equal(await post(body, "?path=" + encodeURIComponent("platforms[0].name")), 'type=4 str=Arcade int=0 real=0 bool=0 null=0 len=0 text="Arcade"');
+			assert.equal(await post(body, "?path=platforms"), 'type=5 str=(null) int=0 real=0 bool=0 null=0 len=2 text=[{"name":"Arcade"},{"name":"Atari 2600"}]');
+			assert.equal(await post(body, "?path=rating"), "type=3 str=(null) int=4 real=4.5 bool=0 null=0 len=0 text=4.5");
+			assert.equal(await post(body, "?path=ok"), "type=2 str=(null) int=0 real=0 bool=1 null=0 len=0 text=true");
+			assert.equal(await post(body, "?path=gone"), "type=1 str=(null) int=0 real=0 bool=0 null=1 len=0 text=null");
+			assert.equal(await post(body, "?path=nope.deeper"), "type=0 str=(null) int=0 real=0 bool=0 null=1 len=0 text=null");
+			assert.equal(await post(body, "?path=text"), `type=4 str=${doc.text} int=0 real=0 bool=0 null=0 len=0 text=${JSON.stringify(doc.text)}`);
+			assert.equal(await post('{"a":1,"a":2}', "?path=a"), "type=3 str=(null) int=2 real=2 bool=0 null=0 len=0 text=2");
+			assert.equal(await post('"\\ud83c\\udfae \\ud800"', "?path="), "type=4 str=🎮 \ufffd int=0 real=0 bool=0 null=0 len=0 text=\"🎮 \ufffd\"");
+			assert.equal(await post("  [1, [], {}]  "), "-=1;-=[];-={}; whole=[1,[],{}]");
+		});
+
+		test("JSON: errors say what and where", async () => {
+			const post = (body) => text("/json", { method: "POST", body, headers: { "content-type": "application/json" } });
+			assert.equal(await post('{"a": 1,}'), "error: JSON: expected a key at byte 8");
+			assert.equal(await post("[1 2]"), "error: JSON: expected ',' or ']' at byte 3");
+			assert.equal(await post('"open'), "error: JSON: unterminated string at byte 5");
+			assert.equal(await post("01"), "error: JSON: unexpected text after the value at byte 1");
+			assert.equal(await post("-"), "error: JSON: bad number at byte 1");
+			assert.equal(await post(""), "error: JSON: unexpected end at byte 0");
+			assert.equal(await post("nul"), "error: JSON: unexpected character at byte 0");
+			assert.equal(await post('"\\x"'), "error: JSON: bad escape at byte 2");
+			assert.equal(await post("[".repeat(300)), "error: JSON: nested too deeply at byte 200");
+		});
+
+		test("base64, base64url, hex", async () => {
+			for (const s of ["", "f", "fo", "foo", "foob", "fooba", "foobar", "?>?~ é"]) {
+				const b = Buffer.from(s);
+				assert.equal(await text("/encode?s=" + encodeURIComponent(s)),
+					`b64=${b.toString("base64")} url=${b.toString("base64url")} hex=${b.toString("hex")} back=${s} (${b.length})`);
+			}
+			assert.match(await text("/encode?s=x&d=" + encodeURIComponent("Pz4_fiDDqQ")), / back=\?>\?~ é \(7\)$/);
+			assert.match(await text("/encode?s=x&d=" + encodeURIComponent("not*base64")), / back=\(invalid\) \(0\)$/);
+			assert.match(await text("/encode?s=x&d=Zm9vY"), / back=\(invalid\) \(0\)$/);
+		});
+
 		test("big responses", async () => {
 			assert.equal((await text("/big?n=200000")).length, 2_000_000);
 		});
@@ -357,5 +406,54 @@ describe("bindings", () => {
 	test("native builds say they can't", async () => {
 		const res = await runners.native(new Request("https://example.com/kv/get?k=a"), {});
 		assert.equal(await res.text(), "missing, error=bindings need the WebAssembly build; native builds can't use them");
+	});
+});
+
+describe("crypto", async () => {
+	const nodeCrypto = await import("node:crypto");
+	const get = async (p) => (await runCgi(wasm, new Request("https://example.com" + p))).text();
+	const q = (o) => new URLSearchParams(o).toString();
+
+	test("SHA-256 and HMAC-SHA256 match Node's, and the RFC 4231 vector", async () => {
+		for (const a of ["", "abc", "é".repeat(100)])
+			assert.equal(await get("/crypto/sha256?" + q({ a })), nodeCrypto.createHash("sha256").update(a).digest("hex"));
+		assert.equal(await get("/crypto/hmac?" + q({ a: "Jefe", b: "what do ya want for nothing?" })),
+			"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+		assert.equal(await get("/crypto/hmac?" + q({ a: "k", b: "msg" })), nodeCrypto.createHmac("sha256", "k").update("msg").digest("hex"));
+	});
+
+	test("PBKDF2-SHA256 matches Node's, and refuses more than 100000 iterations", async () => {
+		const want = (i, n) => nodeCrypto.pbkdf2Sync("password", "salt", i, n, "sha256").toString("hex");
+		assert.equal(await get("/crypto/pbkdf2?" + q({ a: "password", b: "salt", i: 1, n: 32 })), want(1, 32));
+		assert.equal(await get("/crypto/pbkdf2?" + q({ a: "password", b: "salt", i: 1000, n: 20 })), want(1000, 20));
+		assert.equal(await get("/crypto/pbkdf2?" + q({ a: "password", b: "salt", i: 100001, n: 32 })),
+			"PBKDF2: Workers allow 1 to 100000 iterations");
+	});
+
+	test("tokens, password hashes, constant-time compare", async () => {
+		const [t1, diff, n] = (await get("/crypto/token")).split(" ");
+		assert.match(t1, /^[A-Za-z0-9_-]{43}$/);
+		assert.equal(diff, "different");
+		assert.equal(n, "43");
+		const [stored, right, wrong] = (await get("/crypto/password?" + q({ a: "hunter2", b: "hunter3" }))).split(" ");
+		assert.match(stored, /^pbkdf2-sha256\$100000\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
+		assert.equal(right, "right=1");
+		assert.equal(wrong, "wrong=0");
+		// A hash made elsewhere, the same way, verifies.
+		const salt = Buffer.from("0123456789abcdef");
+		const hash = nodeCrypto.pbkdf2Sync("pw", salt, 100000, 32, "sha256");
+		const made = `pbkdf2-sha256$100000$${salt.toString("base64url")}$${hash.toString("base64url")}`;
+		assert.equal(await get("/crypto/verify?" + q({ a: "pw", b: made })), "1");
+		assert.equal(await get("/crypto/verify?" + q({ a: "pw", b: made.replace("100000", "200000") })), "0");
+		assert.equal(await get("/crypto/verify?" + q({ a: "pw", b: "garbage" })), "0");
+		assert.equal(await get("/crypto/equal?" + q({ a: "same", b: "same" })), "1");
+		assert.equal(await get("/crypto/equal?" + q({ a: "same", b: "sAme" })), "0");
+	});
+
+	test("native builds hash nothing, but random still works", async () => {
+		const res = await runners.native(new Request("https://example.com/crypto/sha256?a=x"), {});
+		assert.equal(await res.text(), "bindings need the WebAssembly build; native builds can't use them");
+		const tok = await runners.native(new Request("https://example.com/crypto/token"), {});
+		assert.match(await tok.text(), /^[A-Za-z0-9_-]{43} different 43$/);
 	});
 });

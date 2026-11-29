@@ -226,4 +226,90 @@ bool cg_r2_serve(cg_res *res, const char *bucket, const char *key);
 // Workers AI, Queues, Analytics Engine and the like.
 const char *cg_call(const char *binding, const char *method, const char *args_json);
 
+// --- JSON ------------------------------------------------------------------
+//
+// cg_json_parse reads JSON (RFC 8259) into a tree, which the getters walk.
+// They all accept NULL, so lookups chain without checks:
+//
+//     cg_json_value *game = cg_json_parse(body, len);
+//     const char *cover = cg_json_str_val(cg_json_path(game, "cover.image_id"));
+//
+// To write JSON, use cg_sprintf with cg_json_str, or cg_json_text.
+
+typedef struct cg_json_value cg_json_value;
+typedef enum {
+	CG_JSON_NONE,  // a NULL cg_json: something that isn't there
+	CG_JSON_NULL,
+	CG_JSON_BOOL,
+	CG_JSON_NUMBER,
+	CG_JSON_STRING,
+	CG_JSON_ARRAY,
+	CG_JSON_OBJECT,
+} cg_json_kind;
+
+// NULL if s isn't valid JSON; cg_error() then says what and where.
+cg_json_value *cg_json_parse(const char *s, size_t len);
+
+cg_json_kind cg_json_type(cg_json_value *j);
+// An object's member (the last, if the key repeats), or NULL.
+cg_json_value *cg_json_get(cg_json_value *j, const char *key);
+// An array's element, or an object's i-th value, counting from 0.
+cg_json_value *cg_json_at(cg_json_value *j, int i);
+// An object's i-th key.
+const char *cg_json_key(cg_json_value *j, int i);
+// The number of elements or members; 0 for anything else.
+int cg_json_len(cg_json_value *j);
+// Keys and indexes separated by dots, with [n] also allowed for indexes:
+// "cover.image_id", "platforms.0.name", "platforms[0].name".
+cg_json_value *cg_json_path(cg_json_value *j, const char *path);
+
+// A string's value, decoded, or NULL if it isn't a string.
+const char *cg_json_str_val(cg_json_value *j);
+// A number's value (0 if it isn't a number); an integer within long long
+// range is exact.
+long long cg_json_int(cg_json_value *j);
+double cg_json_real(cg_json_value *j);
+// true only for true.
+bool cg_json_bool(cg_json_value *j);
+// true for null, and for a value that isn't there.
+bool cg_json_null(cg_json_value *j);
+// The value written back out as compact JSON; "null" for NULL.
+char *cg_json_text(cg_json_value *j);
+
+// --- Encodings -------------------------------------------------------------
+
+char *cg_base64_encode(const void *data, size_t len);     // with + / and = padding
+char *cg_base64url_encode(const void *data, size_t len);  // with - _ and no padding
+// Decodes either alphabet, padded or not. NULL if s isn't base64; the
+// result has a '\0' after it, and *len (if not NULL) gets its length.
+void *cg_base64_decode(const char *s, size_t *len);
+char *cg_hex(const void *data, size_t len);  // lower-case
+
+// --- Crypto ----------------------------------------------------------------
+//
+// Random bytes come from the platform's secure source, in any build. The
+// hashes go through WebCrypto, so they wait like a binding call and fail in
+// a native build; they return false, with cg_error() saying why.
+
+bool cg_random(void *buf, size_t len);
+// len random bytes as base64url: a token for sessions, links and the like.
+char *cg_token(size_t len);
+
+bool cg_sha256(const void *data, size_t len, unsigned char out[32]);
+bool cg_hmac_sha256(const void *key, size_t key_len, const void *data, size_t len,
+                    unsigned char out[32]);
+// Derives out_len bytes from a password and salt. Workers allow at most
+// 100000 iterations; more fails.
+bool cg_pbkdf2_sha256(const char *password, const void *salt, size_t salt_len,
+                      unsigned iterations, unsigned char *out, size_t out_len);
+// Compares in time that doesn't depend on where a and b differ, for
+// checking MACs and tokens.
+bool cg_timingsafe_equal(const void *a, const void *b, size_t len);
+
+// A password hash to store: PBKDF2-SHA256 with 100000 iterations and a
+// random salt, as "pbkdf2-sha256$100000$<salt>$<hash>". NULL on failure.
+char *cg_password_hash(const char *password);
+// Whether password matches a hash from cg_password_hash.
+bool cg_password_verify(const char *password, const char *stored);
+
 #endif

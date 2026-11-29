@@ -121,7 +121,7 @@ cg_fetch_send(f);</pre>
 <p>While the request is out, the program is suspended, not waiting in a
 loop, so the time costs nothing against the Worker's CPU limit. A request
 may make several fetches, one after another; Cloudflare limits how many
-in all. Section 9.3 explains how the suspending works. It needs JavaScript
+in all. Section 10.3 explains how the suspending works. It needs JavaScript
 Promise Integration, which Workers have; to try a program that fetches
 with <code>cgull run</code>, use Node.js 24 or later. Native builds can't
 fetch: <code>cg_fetch_send</code> returns 0 with an error saying so.</p>
