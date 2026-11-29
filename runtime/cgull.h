@@ -117,4 +117,35 @@ char *cg_sprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // Writes a line to the Worker's logs (stderr).
 void cg_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+// --- Outgoing requests -----------------------------------------------------
+//
+// cg_fetch_send makes the request and waits for the whole response; the
+// program is suspended meanwhile, which costs no CPU time. Redirects are
+// followed. Everything lives until the request being handled ends.
+//
+//     cg_fetch *f = cg_fetch_get("https://api.example.com/items");
+//     if (cg_fetch_status(f) == 200)
+//         cg_json(res, 200, cg_fetch_body(f, NULL));
+//
+// Only in the WebAssembly build; in a native build cg_fetch_send fails
+// with an error saying so.
+
+typedef struct cg_fetch cg_fetch;
+
+cg_fetch *cg_fetch_new(const char *method, const char *url);
+void cg_fetch_set_header(cg_fetch *f, const char *name, const char *value);
+void cg_fetch_set_body(cg_fetch *f, const void *data, size_t len);
+// Sends it and waits. Returns the status, or 0 if there was no response
+// (a bad URL, a network error); cg_fetch_error says why.
+int cg_fetch_send(cg_fetch *f);
+
+// After cg_fetch_send:
+int cg_fetch_status(cg_fetch *f);
+const char *cg_fetch_body(cg_fetch *f, size_t *len);  // NUL-terminated; "" if none
+const char *cg_fetch_header(cg_fetch *f, const char *name);
+const char *cg_fetch_error(cg_fetch *f);  // NULL if there was a response
+
+// cg_fetch_new("GET", url) and cg_fetch_send, in one.
+cg_fetch *cg_fetch_get(const char *url);
+
 #endif

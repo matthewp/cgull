@@ -76,6 +76,7 @@ The shim provides only those a CGI program uses:</p>
 <tr><td><code>random_get</code></td><td>Fills a buffer from <code>crypto.getRandomValues</code></td></tr>
 <tr><td><code>proc_exit</code></td><td>Ends the program</td></tr>
 <tr><td><code>args_get</code>, <code>fd_close</code>, <code>fd_seek</code>, <code>fd_prestat_get</code></td><td>Report no arguments, no seeking, and no directories</td></tr>
+<tr><td><code>cgull.fetch</code>, <code>cgull.fetch_info</code></td><td>Not WASI: cgull's own, for <code>cg_fetch</code> (below)</td></tr>
 </table>
 
 <p>Any other call the module imports gets <code>ENOSYS</code>, "function
@@ -85,6 +86,19 @@ has finished, the shim splits its output at the first blank line, turns the
 <code>Status:</code> line into the response's status and the rest into its
 headers, and returns the remainder as the body. A trap, an exit status
 other than 0, or output without a blank line gives a 500.</p>
+
+<p><code>cg_fetch_send</code> calls <code>cgull.fetch</code>, passing the
+method, URL and headers as one block of text, and the body. On the
+JavaScript side that import is an <code>async</code> function, wrapped in
+<code>WebAssembly.Suspending</code>: when C calls it, the whole instance,
+stack and all, is put aside until the <code>fetch</code> promise settles,
+and then C carries on from where it was, with an id for the response.
+<code>cgull.fetch_info</code> copies out the status, body, headers or error
+for that id. This is JavaScript Promise Integration, a recent addition to
+WebAssembly. A program that may suspend has to be started through
+<code>WebAssembly.promising</code>, which costs a little; the linker leaves
+the imports out of programs that never call <code>cg_fetch_send</code>,
+and the shim starts those directly. This book is one of them.</p>
 
 <p>The Worker itself, <code>build/worker.js</code>, is a few lines: it
 passes each request, and the Worker's string variables, to the shim.</p>
@@ -116,15 +130,13 @@ running every case both ways.</p>
 
 <h2>What Comes Next</h2>
 
-<p>A cgull program can't yet make requests of its own, or use
-Cloudflare's storage. Both need the program to wait for JavaScript
-promises, and WebAssembly can now do that: JavaScript Promise Integration,
-<code>WebAssembly.Suspending</code>, lets a call from WebAssembly suspend
-the instance until a promise settles, and Workers support it. The plan is
-for calls like these to look as ordinary as everything else:</p>
+<p>A cgull program can't yet use Cloudflare's storage: KV, D1 and R2.
+The machinery <code>cg_fetch</code> uses, suspending the program while a
+promise settles, is all that's needed, so these should look as ordinary as
+everything else:</p>
 
-<pre>const char *page = cg_fetch("https://example.com/");
-const char *name = cg_kv_get("USERS", id);</pre>
+<pre>const char *name = cg_kv_get("USERS", id);
+cg_kv_put("USERS", id, name);</pre>
 
 <p>Responses may also be streamed one day, rather than kept until the
 handler returns, and forms with file uploads parsed.</p>

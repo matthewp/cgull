@@ -16,6 +16,7 @@ class Exit {
 }
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 // Worker vars and secrets are strings; bindings (KV, D1, ...) are not.
 export function stringVars(env = {}) {
@@ -27,7 +28,7 @@ export async function runCgi(module, request, vars = {}) {
 	const env = { ...vars, ...cgiEnv(request, body.length) };
 	let result;
 	try {
-		result = run(module, env, body);
+		result = await run(module, env, body);
 	} catch (e) {
 		// A trap: abort(), a failed assert(), a bad memory access.
 		console.error(`cgull: the program crashed: ${e}`);
@@ -75,7 +76,7 @@ export function cgiEnv(request, contentLength) {
 	return env;
 }
 
-function run(module, env, stdin) {
+async function run(module, env, stdin) {
 	const environ = Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`));
 	const out = { 1: [], 2: [] };
 	let stdinPos = 0;
@@ -162,20 +163,72 @@ function run(module, env, stdin) {
 		},
 	};
 
+	// cg_fetch: see "Outgoing requests" in cgull.c.
+	const fetched = [];
+	const cgull = {
+		fetch: async (headPtr, headLen, bodyPtr, bodyLen) => {
+			const [method, url, ...lines] = decoder.decode(bytes().slice(headPtr, headPtr + headLen)).split("\n");
+			const headers = new Headers();
+			for (const line of lines) {
+				const colon = line.indexOf(":");
+				if (colon > 0) headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+			}
+			const body = bodyLen ? bytes().slice(bodyPtr, bodyPtr + bodyLen) : undefined;
+			const got = { status: 0, headers: null, body: null, error: null };
+			try {
+				const res = await fetch(url, { method, headers, body });
+				got.status = res.status;
+				got.headers = res.headers;
+				got.body = new Uint8Array(await res.arrayBuffer());
+			} catch (e) {
+				got.error = encoder.encode(String(e?.message ?? e));
+			}
+			fetched.push(got);
+			return fetched.length - 1;
+		},
+		fetch_info(id, what, namePtr, nameLen, buf, cap) {
+			const got = fetched[id];
+			if (!got) return -1;
+			if (what === 0) return got.status;
+			let piece = what === 1 ? got.body : what === 3 ? got.error : null;
+			if (what === 2) {
+				const value = got.headers?.get(decoder.decode(bytes().slice(namePtr, namePtr + nameLen)));
+				piece = value == null ? null : encoder.encode(value);
+			}
+			if (!piece) return -1;
+			if (cap) bytes().set(piece.subarray(0, Math.min(cap, piece.length)), buf);
+			return piece.length;
+		},
+	};
+
 	const imports = {};
+	let suspends = false;
 	for (const imp of WebAssembly.Module.imports(module)) {
 		if (imp.kind !== "function") continue;
 		const ns = (imports[imp.module] ??= {});
-		ns[imp.name] = imp.module === "wasi_snapshot_preview1" && wasi[imp.name]
-			? wasi[imp.name]
-			: () => ENOSYS;
+		if (imp.module === "wasi_snapshot_preview1" && wasi[imp.name]) {
+			ns[imp.name] = wasi[imp.name];
+		} else if (imp.module === "cgull" && cgull[imp.name]) {
+			if (imp.name === "fetch") {
+				if (typeof WebAssembly.Suspending !== "function")
+					throw new Error("cg_fetch needs JavaScript Promise Integration (Workers, or Node.js 24 or later)");
+				ns.fetch = new WebAssembly.Suspending(cgull.fetch);
+				suspends = true;
+			} else {
+				ns[imp.name] = cgull[imp.name];
+			}
+		} else {
+			ns[imp.name] = () => ENOSYS;
+		}
 	}
 
 	const instance = new WebAssembly.Instance(module, imports);
 	memory = instance.exports.memory;
 	let code = 0;
 	try {
-		instance.exports._start();
+		// A program that can suspend has to be started as a promise.
+		if (suspends) await WebAssembly.promising(instance.exports._start)();
+		else instance.exports._start();
 	} catch (e) {
 		if (!(e instanceof Exit)) throw e;
 		code = e.code;

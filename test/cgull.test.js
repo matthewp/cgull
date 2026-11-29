@@ -159,7 +159,54 @@ test("instances don't share memory", async () => {
 	assert.equal(await b.text(), "user=2 post=-");
 });
 
-test("the wasm imports nothing but the shim's WASI calls", () => {
+test("the wasm imports nothing but WASI and cgull's fetch", () => {
 	const imports = WebAssembly.Module.imports(wasm).map((i) => `${i.module}.${i.name}`);
-	for (const name of imports) assert.match(name, /^wasi_snapshot_preview1\./);
+	for (const name of imports) assert.match(name, /^(wasi_snapshot_preview1\.|cgull\.fetch(_info)?$)/);
+});
+
+describe("cg_fetch", () => {
+	let server, base;
+	before(async () => {
+		const http = await import("node:http");
+		server = http.createServer((req, res) => {
+			let body = "";
+			req.on("data", (c) => (body += c));
+			req.on("end", () => {
+				if (req.url === "/first") return res.end("second");
+				if (req.url === "/second") return res.end("from the second request");
+				if (req.url === "/missing") return (res.statusCode = 404), res.end("nope");
+				res.setHeader("X-Echo", `${req.method} ${req.headers["x-from"]}`);
+				res.end(`you sent [${body}]`);
+			});
+		});
+		await new Promise((r) => server.listen(0, "127.0.0.1", r));
+		base = `http://127.0.0.1:${server.address().port}`;
+	});
+	const proxy = async (q) =>
+		(await runCgi(wasm, new Request(`https://example.com/proxy?${new URLSearchParams(q)}`))).text();
+
+	test("GET, with a header sent and one read back", async () => {
+		assert.equal(await proxy({ url: `${base}/x` }), "status=200 error=no echo=GET cgull len=11 body=you sent []");
+	});
+	test("POST with a body", async () => {
+		assert.equal(await proxy({ url: `${base}/x`, method: "POST", body: "a=1" }),
+			"status=200 error=no echo=POST cgull len=14 body=you sent [a=1]");
+	});
+	test("a 404 is a response, not an error", async () => {
+		assert.equal(await proxy({ url: `${base}/missing` }), "status=404 error=no echo=- len=4 body=nope");
+	});
+	test("a request that fails gives status 0 and an error", async () => {
+		assert.match(await proxy({ url: "http://127.0.0.1:1/" }), /^status=0 error=yes echo=- len=0 body=$/);
+		assert.match(await proxy({ url: "not a url" }), /^status=0 error=yes/);
+	});
+	test("requests in a row", async () => {
+		const res = await runCgi(wasm, new Request(`https://example.com/chain?base=${encodeURIComponent(base)}`));
+		assert.equal(res.status, 200);
+		assert.equal(await res.text(), "from the second request");
+	});
+	test("native builds say they can't", async () => {
+		const res = await runners.native(new Request(`https://example.com/proxy?url=${encodeURIComponent(base)}`), {});
+		assert.equal(await res.text(), "status=0 error=yes echo=- len=0 body=");
+	});
+	test("after", () => server.close());
 });

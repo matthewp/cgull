@@ -88,7 +88,9 @@ can read it. For any other kind of body, give its type:</p>
 $ npx cgull run -d '{"name":"Ada"}' -H 'content-type: application/json' /api/greet
 $ npx cgull run -X PUT -d @photo.jpg -H 'content-type: image/jpeg' /photos/1</pre>
 
-<p>The request's host is <code>localhost:8787</code>. Variables from
+<p>A program that uses <code>cg_fetch</code> needs Node.js 24 or later
+for <code>cgull run</code>, and its requests really go out. The request's
+host is <code>localhost:8787</code>. Variables from
 <code>wrangler.jsonc</code> are not read; pass the ones you need with
 <code>-e</code>.</p>
 

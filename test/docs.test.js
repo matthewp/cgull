@@ -43,6 +43,11 @@ test("every name in cgull.h is in Appendix A", async () => {
 	assert.deepEqual(missing, []);
 });
 
+test("the Book doesn't fetch, so it runs without suspending", () => {
+	const imports = WebAssembly.Module.imports(wasm).map((i) => i.module);
+	assert.ok(!imports.includes("cgull"), imports.join(" "));
+});
+
 test("every chapter and the contents answer", async () => {
 	const home = await get("/");
 	assert.equal(home.status, 200);

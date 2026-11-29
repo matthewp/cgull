@@ -68,6 +68,10 @@ All of it is in [`runtime/cgull.h`](runtime/cgull.h).
   `cg_text`, `cg_html`, `cg_json`, `cg_redirect`.
 - **Strings:** `cg_esc` (HTML), `cg_json_str`, `cg_url_encode`,
   `cg_sprintf`.
+- **Outgoing requests:** `cg_fetch_new`, `cg_fetch_set_header`,
+  `cg_fetch_set_body`, `cg_fetch_send` (blocks while the Worker waits,
+  using JSPI), `cg_fetch_status`, `cg_fetch_body`, `cg_fetch_header`,
+  `cg_fetch_error`, and the shortcut `cg_fetch_get(url)`.
 - **Env and logs:** `cg_env("NAME")` reads Worker vars and secrets.
   `cg_log(...)` writes to the Worker's logs. `CGULL_VERSION` is the
   version string.
@@ -94,9 +98,7 @@ https://cgull.org. Deploy it from `docs/` with
 
 ## Not yet
 
-- Async calls from C (`fetch`, KV, D1, R2). JSPI (`WebAssembly.Suspending`)
-  works on Workers, so the shim could expose blocking `cg_fetch()` and
-  `cg_kv_get()` that suspend the wasm while the promise settles.
+- KV, D1 and R2, using the same suspending machinery as `cg_fetch`.
 - Streaming responses: output is buffered until the handler returns.
 - Multipart form bodies and a JSON parser.
 

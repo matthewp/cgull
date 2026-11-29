@@ -8,7 +8,8 @@ matter most. The full manual is at https://cgull.org.
 
 ## 1. Check the prerequisites
 
-- **Node.js 20 or later** (`node --version`).
+- **Node.js 20 or later** (`node --version`); 24 or later if the app will
+  make outgoing requests and you want to test them with `cgull run`.
 - **Nothing else to install.** The first build downloads wasi-sdk 33 (a
   Clang for WebAssembly, about 120 MB) into `~/.cache/wasi-sdk` by itself.
   If the machine already has it elsewhere, set `WASI_SDK_PATH`.
@@ -69,6 +70,10 @@ int main(void)
 - Response: `cg_printf`/`cg_puts`/`cg_write` append to the body;
   `cg_text`, `cg_html`, `cg_json` set status, type and body; `cg_redirect`;
   `cg_status`, `cg_set_header`, `cg_set_cookie`. The default type is HTML.
+- Outgoing requests: `cg_fetch_get(url)`, or `cg_fetch_new(method, url)`,
+  `cg_fetch_set_header`, `cg_fetch_set_body`, then `cg_fetch_send` (blocks;
+  returns the status, 0 if no response). Read with `cg_fetch_body`,
+  `cg_fetch_header`, `cg_fetch_error`. Not in native builds.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
@@ -86,7 +91,7 @@ int main(void)
 - **The stack is 64 KB.** Put big buffers on the heap, or raise it with
   `"cgull": { "ldflags": ["-Wl,-z,stack-size=1048576"] }` in `package.json`.
 - **Not available:** files (`fopen` returns NULL; compile data in with C23
-  `#embed` and `"cflags": ["-std=c23"]`), sockets and outgoing requests,
+  `#embed` and `"cflags": ["-std=c23"]`), sockets (use `cg_fetch` for HTTP),
   threads, KV/D1/R2, and multipart uploads. There is no JSON parser; drop
   a single-file one such as cJSON into `src/` if you need to parse JSON.
 - **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a

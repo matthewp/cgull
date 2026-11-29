@@ -74,6 +74,48 @@ cryptographically strong, and suitable for tokens and session ids.
 <code>rand</code> is not, and since every request starts afresh, it gives
 the same numbers every time unless seeded.</p>
 
+<h2>Outgoing Requests</h2>
+
+<p>A program can make HTTP requests of its own, to an API or another site,
+with <code>cg_fetch</code>. It reads like ordinary blocking C: build the
+request, send it, and the next line has the response.</p>
+
+<pre>static void weather(cg_req *req, cg_res *res)
+{
+    cg_fetch *f = cg_fetch_new("GET", "https://api.example.com/weather?city=Dundee");
+
+    cg_fetch_set_header(f, "Authorization", cg_sprintf("Bearer %s", cg_env("API_KEY")));
+    if (cg_fetch_send(f) != 200) {
+        cg_log("weather: %d %s", cg_fetch_status(f), cg_fetch_error(f));
+        cg_text(res, 502, "The weather service isn't answering.\n");
+        return;
+    }
+    cg_json(res, 200, cg_fetch_body(f, NULL));
+}</pre>
+
+<p><code>cg_fetch_send</code> returns the status. A 404 or a 500 from the
+other side is still a response; only when there is none at all, because the
+URL is malformed or the connection fails, is the status 0, and then
+<code>cg_fetch_error</code> says why. On Workers, a host name that doesn't
+exist comes back as a 530 from Cloudflare rather than as 0. For a plain GET,
+<code>cg_fetch_get(url)</code> does the building and sending in one.
+To send a body, set it and say what it is:</p>
+
+<pre>cg_fetch *f = cg_fetch_new("POST", "https://api.example.com/notes");
+const char *json = cg_sprintf("{\"text\":%s}", cg_json_str(text));
+
+cg_fetch_set_header(f, "Content-Type", "application/json");
+cg_fetch_set_body(f, json, strlen(json));
+cg_fetch_send(f);</pre>
+
+<p>While the request is out, the program is suspended, not waiting in a
+loop, so the time costs nothing against the Worker's CPU limit. A request
+may make several fetches, one after another; Cloudflare limits how many
+in all. Section 8.3 explains how the suspending works. It needs JavaScript
+Promise Integration, which Workers have; to try a program that fetches
+with <code>cgull run</code>, use Node.js 24 or later. Native builds can't
+fetch: <code>cg_fetch_send</code> returns 0 with an error saying so.</p>
+
 <h2>What Isn't There</h2>
 
 <p>Some of the standard library has nothing behind it:</p>
@@ -82,19 +124,21 @@ the same numbers every time unless seeded.</p>
 <li><b>Files.</b> There is no file system. <code>fopen</code> returns
 <code>NULL</code>. Data the program needs can be compiled in, as this
 book's chapters are, with <code>#embed</code>.</li>
-<li><b>The network.</b> There are no sockets. A program can't yet make
-requests of its own.</li>
+<li><b>Sockets.</b> There are none. HTTP requests go through
+<code>cg_fetch</code> (Section 7.5).</li>
 <li><b>Threads.</b> There is one thread.</li>
 <li><b>Processes.</b> There are none to start: <code>system</code> fails,
 and <code>fork</code> and <code>exec</code> don't exist.</li>
 <li><b>Storage.</b> KV, D1 and R2 are not yet available from C.</li>
 </ul>
 
-<p>The network and storage are what cgull should do next; see Section
-8.5.</p>
+<p>Storage is what cgull should do next; see Section 8.5.</p>
 
 <p class=exercise>Show a different greeting depending on the time of day,
 in UTC.</p>
 
 <p class=exercise>Make a handler that answers with a random
 16-character token, using <code>arc4random_uniform</code>.</p>
+
+<p class=exercise>Write a handler that fetches two pages and answers with
+the length of each. Which takes longer, the C or the waiting?</p>

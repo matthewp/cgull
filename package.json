@@ -21,6 +21,9 @@
 	"scripts": {
 		"test": "node --test test/*.test.js"
 	},
+	"volta": {
+		"node": "24.22.2"
+	},
 	"engines": {
 		"node": ">=20"
 	}

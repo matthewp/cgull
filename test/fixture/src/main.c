@@ -79,6 +79,29 @@ static void big(cg_req *req, cg_res *res) {
 	for (int i = 0; i < n; i++) cg_puts(res, "0123456789");
 }
 
+// Fetches ?url= (with ?method= and ?body=) and describes the response.
+static void proxy(cg_req *req, cg_res *res) {
+	const char *method = cg_query(req, "method");
+	cg_fetch *f = cg_fetch_new(method ? method : "GET", cg_query(req, "url"));
+	const char *body = cg_query(req, "body");
+	if (body) cg_fetch_set_body(f, body, strlen(body));
+	cg_fetch_set_header(f, "X-From", "cgull");
+	int status = cg_fetch_send(f);
+	size_t len;
+	const char *got = cg_fetch_body(f, &len);
+	const char *echo = cg_fetch_header(f, "x-echo");
+	cg_text(res, 200, cg_sprintf("status=%d error=%s echo=%s len=%zu body=%s", status,
+	                             cg_fetch_error(f) ? "yes" : "no", echo ? echo : "-", len, got));
+}
+
+// Two requests in a row, the second built from the first.
+static void chain(cg_req *req, cg_res *res) {
+	const char *base = cg_query(req, "base");
+	cg_fetch *a = cg_fetch_get(cg_sprintf("%s/first", base));
+	cg_fetch *b = cg_fetch_get(cg_sprintf("%s/%s", base, cg_fetch_body(a, NULL)));
+	cg_text(res, cg_fetch_status(b), cg_fetch_body(b, NULL));
+}
+
 static bool guard(cg_req *req, cg_res *res) {
 	if (strncmp(cg_path(req), "/admin", 6) != 0) return true;
 	if (cg_header(req, "authorization")) return true;
@@ -113,6 +136,8 @@ int main(void) {
 	cg_any("/any", any);
 	cg_get("/big", big);
 	cg_get("/admin", admin);
+	cg_get("/proxy", proxy);
+	cg_get("/chain", chain);
 	cg_not_found(missing);
 	return cg_run();
 }

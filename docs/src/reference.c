@@ -12,6 +12,7 @@ const char *const reference_groups[] = {
 	"The Response",
 	"Strings",
 	"The Environment",
+	"Outgoing Requests",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -196,6 +197,52 @@ const ref_entry reference[] = {
 	 "Writes a formatted line, with a newline added, to standard error, "
 	 "which goes to the Worker's logs (<code>wrangler tail</code>, or the "
 	 "terminal running <code>cgull dev</code>)."},
+
+	// --- Outgoing Requests
+	{"cg_fetch", "Outgoing Requests", "typedef struct cg_fetch cg_fetch;",
+	 "An outgoing HTTP request and, once sent, its response. It is opaque, "
+	 "and lives until the request being handled ends. Chapter 7 shows it in "
+	 "use."},
+	{"cg_fetch_new", "Outgoing Requests",
+	 "cg_fetch *cg_fetch_new(const char *method, const char *url);",
+	 "Starts a request. <code>method</code> is <code>\"GET\"</code>, "
+	 "<code>\"POST\"</code> and so on; <code>NULL</code> means GET. Nothing "
+	 "is sent until <code>cg_fetch_send</code>."},
+	{"cg_fetch_set_header", "Outgoing Requests",
+	 "void cg_fetch_set_header(cg_fetch *f, const char *name, const char *value);",
+	 "Adds a request header. As with <code>cg_set_header</code>, carriage "
+	 "returns and newlines become spaces."},
+	{"cg_fetch_set_body", "Outgoing Requests",
+	 "void cg_fetch_set_body(cg_fetch *f, const void *data, size_t len);",
+	 "Sets the request body. The data is not copied, so it must last until "
+	 "<code>cg_fetch_send</code>. Set a <code>Content-Type</code> header to "
+	 "say what it is. GET and HEAD requests can't have one; sending one fails "
+	 "with an error."},
+	{"cg_fetch_send", "Outgoing Requests", "int cg_fetch_send(cg_fetch *f);",
+	 "Sends the request and waits for the whole response, following "
+	 "redirects. Returns the status, or 0 if there was no response: a "
+	 "malformed URL, a host that doesn't answer, a refused connection. The "
+	 "program is suspended while it waits, which uses no CPU time. Calling it "
+	 "again returns the same status without sending again. In a native build "
+	 "it always returns 0, with an error saying why."},
+	{"cg_fetch_status", "Outgoing Requests", "int cg_fetch_status(cg_fetch *f);",
+	 "The response's status, as <code>cg_fetch_send</code> returned it. A 404 "
+	 "or 500 is a response like any other."},
+	{"cg_fetch_body", "Outgoing Requests",
+	 "const char *cg_fetch_body(cg_fetch *f, size_t *len);",
+	 "The response body, with a <code>'\\0'</code> added after it, as for "
+	 "<code>cg_body</code>; <code>\"\"</code> if there was none. The length "
+	 "is stored in <code>len</code> if it isn't <code>NULL</code>."},
+	{"cg_fetch_header", "Outgoing Requests",
+	 "const char *cg_fetch_header(cg_fetch *f, const char *name);",
+	 "A response header, or <code>NULL</code>. The name is not "
+	 "case-sensitive."},
+	{"cg_fetch_error", "Outgoing Requests", "const char *cg_fetch_error(cg_fetch *f);",
+	 "Why there was no response, or <code>NULL</code> if there was one. "
+	 "Meant for logs, not for visitors."},
+	{"cg_fetch_get", "Outgoing Requests", "cg_fetch *cg_fetch_get(const char *url);",
+	 "<code>cg_fetch_new(\"GET\", url)</code> and <code>cg_fetch_send</code> "
+	 "in one. Check the result with <code>cg_fetch_status</code>."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

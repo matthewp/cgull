@@ -427,6 +427,115 @@ void cg_log(const char *fmt, ...) {
 	fputc('\n', stderr);
 }
 
+// --- Outgoing requests -------------------------------------------------------
+//
+// The shim provides two imports. cgull.fetch takes the request (a head of
+// "METHOD\nURL\nName: value\n..." and the body) and returns an id once
+// the response is in; JavaScript Promise Integration suspends the program
+// while it waits. cgull.fetch_info then reads the response a piece at a
+// time: what is 0 for the status, 1 the body, 2 a header, 3 the error. It
+// returns the piece's full length (or -1 if missing) and copies up to cap
+// bytes. The linker drops both imports from programs that never call
+// cg_fetch_send, and the shim then skips the suspending machinery.
+
+struct cg_fetch {
+	const char *method;
+	const char *url;
+	pairs headers;
+	const void *body;
+	size_t body_len;
+	bool sent;
+	int status;
+	char *response;
+	size_t response_len;
+	char *error;
+	int id;
+};
+
+#ifdef __wasm__
+__attribute__((import_module("cgull"), import_name("fetch"))) int
+cg__fetch(const char *head, size_t head_len, const void *body, size_t body_len);
+__attribute__((import_module("cgull"), import_name("fetch_info"))) int
+cg__fetch_info(int id, int what, const char *name, size_t name_len, char *buf, size_t cap);
+
+// A piece of the response as a new string, or NULL if it's missing.
+static char *fetch_piece(int id, int what, const char *name, size_t *len) {
+	int n = cg__fetch_info(id, what, name, name ? strlen(name) : 0, NULL, 0);
+	if (n < 0) return NULL;
+	char *buf = xrealloc(NULL, (size_t)n + 1);
+	cg__fetch_info(id, what, name, name ? strlen(name) : 0, buf, (size_t)n);
+	buf[n] = 0;
+	if (len) *len = (size_t)n;
+	return buf;
+}
+#endif
+
+cg_fetch *cg_fetch_new(const char *method, const char *url) {
+	cg_fetch *f = xrealloc(NULL, sizeof *f);
+	*f = (cg_fetch){.method = method && *method ? method : "GET", .url = url ? url : "", .id = -1};
+	return f;
+}
+
+void cg_fetch_set_header(cg_fetch *f, const char *name, const char *value) {
+	pairs_add(&f->headers, header_safe(name), header_safe(value ? value : ""));
+}
+
+void cg_fetch_set_body(cg_fetch *f, const void *data, size_t len) {
+	f->body = data;
+	f->body_len = len;
+}
+
+int cg_fetch_send(cg_fetch *f) {
+	if (f->sent) return f->status;
+	f->sent = true;
+#ifdef __wasm__
+	strbuf head = {0};
+	sb_add(&head, f->method, strlen(f->method));
+	sb_add(&head, "\n", 1);
+	char *url = header_safe(f->url);
+	sb_add(&head, url, strlen(url));
+	sb_add(&head, "\n", 1);
+	for (size_t i = 0; i < f->headers.len; i++) {
+		pair *h = &f->headers.items[i];
+		sb_add(&head, h->name, strlen(h->name));
+		sb_add(&head, ": ", 2);
+		sb_add(&head, h->value, strlen(h->value));
+		sb_add(&head, "\n", 1);
+	}
+	f->id = cg__fetch(head.s, head.len, f->body, f->body_len);
+	f->status = cg__fetch_info(f->id, 0, NULL, 0, NULL, 0);
+	f->error = fetch_piece(f->id, 3, NULL, NULL);
+	f->response = fetch_piece(f->id, 1, NULL, &f->response_len);
+#else
+	f->error = "cg_fetch needs the WebAssembly build; native builds can't make requests";
+#endif
+	if (!f->response) f->response = "";
+	return f->status;
+}
+
+int cg_fetch_status(cg_fetch *f) { return f->status; }
+const char *cg_fetch_error(cg_fetch *f) { return f->error; }
+
+const char *cg_fetch_body(cg_fetch *f, size_t *len) {
+	if (len) *len = f->response_len;
+	return f->response ? f->response : "";
+}
+
+const char *cg_fetch_header(cg_fetch *f, const char *name) {
+#ifdef __wasm__
+	if (f->sent && f->id >= 0 && f->status) return fetch_piece(f->id, 2, name, NULL);
+#endif
+	(void)f;
+	(void)name;
+	return NULL;
+}
+
+cg_fetch *cg_fetch_get(const char *url) {
+	cg_fetch *f = cg_fetch_new("GET", url);
+	cg_fetch_send(f);
+	return f;
+}
+
 // --- Running ---------------------------------------------------------------
 
 static const char *reason(int status) {
