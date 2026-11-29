@@ -1,5 +1,7 @@
 <p>The <code>cgull</code> command makes projects, builds them, and runs
-them. It is installed with the project, so inside one it is
+them. It comes from the npm package <code>create-cgull</code>, named so that
+<code>npm create cgull</code> works, and every project lists it in its
+<code>package.json</code>, so inside one it is
 <code>npx cgull</code>; the project's <code>package.json</code> also has
 <code>npm run</code> scripts for the common cases. <code>cgull
 --help</code> prints a summary of what follows, and <code>cgull
@@ -10,6 +12,8 @@ them. It is installed with the project, so inside one it is
 <pre>cgull new <i>dir</i></pre>
 
 <p>Makes a new project in <i>dir</i>, which must not exist or must be empty.
+<code>npm create cgull <i>dir</i></code> does the same without a project
+to run it from.
 The project's name, used as the Worker's name, is the directory's name in
 lower case. It contains:</p>
 

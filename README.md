@@ -16,13 +16,15 @@ int main(void) {
 ```
 
 ```sh
-npx cgull new my-app && cd my-app && npm install
+npm create cgull my-app && cd my-app && npm install
 npx cgull run -i /hello/you   # one request, no server
 npm run dev                     # wrangler dev on :8787
 npm run deploy                  # wrangler deploy
 ```
 
-The first build downloads wasi-sdk 33 into `~/.cache/wasi-sdk` (or uses
+The npm package is `create-cgull`, so that `npm create cgull` works; it
+also provides the `cgull` command used inside a project. The first build
+downloads wasi-sdk 33 into `~/.cache/wasi-sdk` (or uses
 `$WASI_SDK_PATH`).
 
 ## How it works

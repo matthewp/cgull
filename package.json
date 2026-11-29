@@ -1,5 +1,5 @@
 {
-	"name": "cgull",
+	"name": "create-cgull",
 	"version": "0.1.0",
 	"description": "Write Cloudflare Workers in C",
 	"type": "module",
@@ -10,7 +10,8 @@
 		"url": "git+https://github.com/matthewp/cgull.git"
 	},
 	"bin": {
-		"cgull": "bin/cgull.js"
+		"cgull": "bin/cgull.js",
+		"create-cgull": "bin/create-cgull.js"
 	},
 	"files": [
 		"bin",

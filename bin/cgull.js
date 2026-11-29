@@ -15,7 +15,7 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(PKG, "package.json"), "utf8
 const USAGE = `cgull ${VERSION}: Cloudflare Workers in C
 
 Usage:
-  cgull new <dir>            Make a new project
+  cgull new <dir>            Make a new project (or: npm create cgull <dir>)
   cgull build [--debug]      Compile src/**/*.c to build/ (app.wasm + worker.js)
   cgull build --native       Compile a native CGI binary, build/app
   cgull run [options] <path>
@@ -252,7 +252,7 @@ async function runNative(bin, request, vars) {
 // --- New project -----------------------------------------------------------
 
 function newProject(dir) {
-	if (!dir) die("new needs a directory, e.g. cgull new my-app");
+	if (!dir) die("new needs a directory, e.g. npm create cgull my-app");
 	const dest = path.resolve(dir);
 	if (fs.existsSync(dest) && fs.readdirSync(dest).length) die(`${dir} isn't empty`);
 	const name = path.basename(dest).toLowerCase().replace(/[^a-z0-9-]+/g, "-");

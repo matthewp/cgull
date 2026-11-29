@@ -8,7 +8,7 @@
 		"deploy": "cgull deploy"
 	},
 	"devDependencies": {
-		"cgull": "{{CGULL_DEP}}",
+		"create-cgull": "{{CGULL_DEP}}",
 		"wrangler": "^4.0.0"
 	}
 }
