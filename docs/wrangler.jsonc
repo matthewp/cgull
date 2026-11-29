@@ -7,6 +7,8 @@
 	"build": { "command": "npx cgull build", "watch_dir": "src" },
 	// The stylesheet and fonts; everything else is the C program.
 	"assets": { "directory": "public" },
+	// Only cgull.org; saying so also quiets wrangler's warning on each deploy.
+	"workers_dev": false,
 	// www is redirected to the bare domain by the program (tidy, in main.c).
 	"routes": [
 		{ "pattern": "cgull.org", "custom_domain": true },
