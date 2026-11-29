@@ -12,6 +12,10 @@
 static const char text_preface[] = {
 #embed "pages/preface.html"
 	, 0};
+// Served as is at /start.md, for coding agents.
+static const char text_start[] = {
+#embed "pages/start.md"
+	, 0};
 static const char text_tutorial[] = {
 #embed "pages/tutorial.html"
 	, 0};
@@ -53,8 +57,13 @@ static chapter chapters[] = {
 
 #define SOURCE_URL "https://github.com/matthewp/cgull"
 
+// What "Copy prompt" on the cover puts on the clipboard.
+#define AGENT_PROMPT                                                       \
+	"Read https://cgull.org/start.md and follow it to start a new cgull " \
+	"app (Cloudflare Workers in C) with me."
+
 // Bump when public/book.css changes, so browsers fetch the new one.
-#define STYLE_VERSION "8"
+#define STYLE_VERSION "9"
 
 // Roughly what a page of the printed book held.
 #define PAGE_CHARS 2600
@@ -246,7 +255,8 @@ static void contents(cg_res *res) {
 static void cover(cg_req *req, cg_res *res) {
 	page_start(res, "The cgull Book: Cloudflare Workers in C", "front");
 	cg_printf(res,
-	          "<div class=cover role=img aria-label=\"The C Gull Programming System\">\n"
+	          "<header class=cover>\n"
+	          "<h1 class=hidden>The C Gull Programming System</h1>\n"
 	          "<svg class=cover-gulls viewBox=\"0 0 120 60\" aria-hidden=true>"
 	          "<path d=\"M4 22 Q14 10 24 22 Q34 10 44 22\"/>"
 	          "<path d=\"M62 8 Q69 0 76 8 Q83 0 90 8\"/>"
@@ -258,9 +268,20 @@ static void cover(cg_req *req, cg_res *res) {
 	          "<div class=cover-title>GULL<br>PROGRAMMING<br>SYSTEM</div>\n"
 	          "<div class=cover-stamp>ANSI C<br><small>for</small><br>WASI</div>\n"
 	          "<div class=cover-foot><div class=cover-authors>Write Cloudflare Workers in C</div>"
-	          "<div class=cover-series>EDGE SOFTWARE SERIES</div></div>\n"
-	          "</div>\n",
-	          CGULL_VERSION);
+	          "<div class=cover-row><div class=cover-series>EDGE SOFTWARE SERIES</div>"
+	          "<button class=copy-prompt type=button data-prompt=\"%s\" "
+	          "title=\"Copies a prompt for your coding agent\">Copy prompt</button></div></div>\n"
+	          "</header>\n"
+	          "<script>\n"
+	          "document.querySelector('.copy-prompt').addEventListener('click', async (e) => {\n"
+	          "  const b = e.currentTarget;\n"
+	          "  try { await navigator.clipboard.writeText(b.dataset.prompt); }\n"
+	          "  catch { window.prompt('Copy this prompt for your agent:', b.dataset.prompt); return; }\n"
+	          "  b.textContent = 'Copied';\n"
+	          "  setTimeout(() => { b.textContent = 'Copy prompt'; }, 2000);\n"
+	          "});\n"
+	          "</script>\n",
+	          CGULL_VERSION, cg_esc(AGENT_PROMPT));
 	cg_puts(res, "<main class=sheet>\n<h2 id=preface class=plain>Preface</h2>\n");
 	render_text(res, NULL, text_preface);
 	contents(res);
@@ -390,6 +411,13 @@ static void search(cg_req *req, cg_res *res) {
 	page_end(res);
 }
 
+// --- For agents ---------------------------------------------------------------
+
+static void start_md(cg_req *req, cg_res *res) {
+	cg_set_header(res, "Content-Type", "text/markdown; charset=utf-8");
+	cg_puts(res, text_start);
+}
+
 // --- Errors and middleware ---------------------------------------------------
 
 static void errata_page(cg_req *req, cg_res *res) {
@@ -433,6 +461,7 @@ int main(void) {
 	cg_use(tidy);
 	cg_get("/", cover);
 	cg_get("/search", search);
+	cg_get("/start.md", start_md);  // before /:chapter, which would take it
 	cg_get("/:chapter", chapter_page);
 	cg_not_found(not_found);
 	return cg_run();

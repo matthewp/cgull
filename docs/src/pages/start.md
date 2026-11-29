@@ -1,0 +1,141 @@
+# Getting started with cgull
+
+You are setting up a **cgull** app for the person you're working with.
+cgull is a framework for writing Cloudflare Workers in C: the program is
+plain C, compiled to WebAssembly, and run by a small JavaScript shim on
+Workers. This page tells you how to start a project and the rules that
+matter most. The full manual is at https://cgull.org.
+
+## 1. Check the prerequisites
+
+- **Node.js 20 or later** (`node --version`).
+- **Nothing else to install.** The first build downloads wasi-sdk 33 (a
+  Clang for WebAssembly, about 120 MB) into `~/.cache/wasi-sdk` by itself.
+  If the machine already has it elsewhere, set `WASI_SDK_PATH`.
+- **A Cloudflare account**, only for deploying. Signing in is something the
+  person does themselves (step 6).
+
+## 2. Make the project
+
+```sh
+npm create cgull my-app
+cd my-app
+npm install
+```
+
+Pick a short lower-case name; it becomes the Worker's name. The project
+contains:
+
+- `src/main.c`: the program. Every `.c` file under `src/` is compiled.
+- `public/`: static files, served directly at their paths, before the C code.
+- `wrangler.jsonc`: the Worker's config. Leave `main` and `build` alone;
+  `vars`, `assets` and anything else wrangler understands are yours.
+- `package.json`: depends on `create-cgull` (which provides the `cgull`
+  command) and `wrangler`.
+
+## 3. Learn the API from the header
+
+The whole API is one header. Read it before writing code:
+
+```sh
+cat node_modules/create-cgull/runtime/cgull.h
+```
+
+The essentials:
+
+```c
+#include <cgull.h>
+
+static void hello(cg_req *req, cg_res *res)
+{
+    const char *name = cg_param(req, "name");
+
+    cg_printf(res, "<h1>Hello, %s!</h1>", cg_esc(name));
+}
+
+int main(void)
+{
+    cg_get("/hello/:name", hello);
+    return cg_run();
+}
+```
+
+- Routes: `cg_get`, `cg_post`, `cg_put`, `cg_patch`, `cg_delete`, `cg_any`.
+  Patterns use `:name` for one segment and a final `*` for the rest. The
+  first route added that matches wins, so add specific ones first.
+- Request: `cg_param`, `cg_query`, `cg_form` (urlencoded bodies),
+  `cg_header`, `cg_cookie`, `cg_body`, `cg_method`, `cg_path`. Missing
+  things are `NULL`.
+- Response: `cg_printf`/`cg_puts`/`cg_write` append to the body;
+  `cg_text`, `cg_html`, `cg_json` set status, type and body; `cg_redirect`;
+  `cg_status`, `cg_set_header`, `cg_set_cookie`. The default type is HTML.
+- Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
+  `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
+
+## 4. Rules that are different from ordinary C
+
+- **Never free.** Each request runs in a fresh WebAssembly instance that is
+  thrown away afterwards. Strings from `cg_*` functions last until the
+  request ends; do not `free` them. Don't keep state in globals between
+  requests; it is gone. Use cookies or the URL.
+- **Escape everything from the request.** Use `cg_esc` for HTML,
+  `cg_json_str` for JSON string values (it adds the quotes), and
+  `cg_url_encode` for URL parts. `cg_printf` escapes nothing. Build
+  strings with `cg_sprintf`.
+- **After a form POST, redirect with 303.**
+- **The stack is 64 KB.** Put big buffers on the heap, or raise it with
+  `"cgull": { "ldflags": ["-Wl,-z,stack-size=1048576"] }` in `package.json`.
+- **Not available:** files (`fopen` returns NULL; compile data in with C23
+  `#embed` and `"cflags": ["-std=c23"]`), sockets and outgoing requests,
+  threads, KV/D1/R2, and multipart uploads. There is no JSON parser; drop
+  a single-file one such as cJSON into `src/` if you need to parse JSON.
+- **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a
+  nonzero `exit` turn into a 500 for that request only, with the reason in
+  the logs.
+- The time from `time()` is right, but the clock doesn't move during a
+  request. Use `arc4random` for random numbers.
+
+## 5. Build and test quickly
+
+Use `cgull run` to send one request without starting a server. It builds
+first, so it is also how you find compile errors:
+
+```sh
+npx cgull run -i /hello/world          # -i prints status and headers
+npx cgull run '/search?q=c+lang'       # quote URLs with ? or &
+npx cgull run -d 'name=Ada' /greet     # POST as a form
+npx cgull run -d '{"a":1}' -H 'content-type: application/json' /api
+npx cgull run -e API_KEY=x /admin      # set a Worker var
+```
+
+For memory bugs, build natively with sanitizers (needs a system C compiler):
+add `"cflags": ["-fsanitize=address,undefined", "-g"]` under `"cgull"` in
+`package.json`, run `npx cgull run --native ...`, then remove the flags.
+
+To try it in a browser, `npm run dev` serves it at http://localhost:8787
+and rebuilds when `src/` changes.
+
+## 6. Deploy
+
+```sh
+npm run deploy
+```
+
+The first time, wrangler asks the person to sign in to Cloudflare in a
+browser; let them do that. It prints the Worker's URL when done. Secrets go
+in with `npx wrangler secret put NAME`.
+
+## More
+
+The manual, written like a 1980s C textbook, has everything else:
+
+- Tutorial: https://cgull.org/tutorial
+- The `cgull` command: https://cgull.org/cli
+- Routing: https://cgull.org/routing
+- Requests: https://cgull.org/requests
+- Responses: https://cgull.org/responses
+- Strings and memory: https://cgull.org/memory
+- The environment (vars, logs, static files, limits): https://cgull.org/environment
+- How it works: https://cgull.org/internals
+- Reference for every function: https://cgull.org/reference
+- Source: https://github.com/matthewp/cgull

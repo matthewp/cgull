@@ -78,3 +78,14 @@ test("search, errata and tidy paths", async () => {
 	assert.equal(www.status, 301);
 	assert.equal(www.headers.get("location"), "https://cgull.org/routing?x=1");
 });
+
+test("/start.md is markdown for agents, and the cover copies a prompt for it", async () => {
+	const md = await get("/start.md");
+	assert.equal(md.status, 200);
+	assert.equal(md.headers.get("content-type"), "text/markdown; charset=utf-8");
+	assert.match(md.text, /^# Getting started with cgull/);
+	assert.match(md.text, /npm create cgull my-app/);
+	assert.match(md.text, /https:\/\/cgull\.org\/reference/);
+	const home = await get("/");
+	assert.match(home.text, /<button class=copy-prompt[^>]*data-prompt="Read https:\/\/cgull\.org\/start\.md and follow it/);
+});

@@ -319,8 +319,38 @@ ul.results span { color: var(--muted); font-size: 0.85em; margin-left: 0.5em; }
 	padding-top: 3%;
 	border-top: 0.8cqi solid var(--ink);
 }
+.cover-row {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 1em;
+	margin-top: 4%;
+}
+.copy-prompt {
+	font: 800 max(11px, 2.7cqi)/1 var(--sans);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: #fff;
+	background: var(--blue);
+	border: 0;
+	border-radius: 0;
+	padding: 1.8cqi 2.8cqi;
+	box-shadow: 0.9cqi 0.9cqi 0 var(--ink);
+	cursor: pointer;
+	white-space: nowrap;
+}
+.copy-prompt:hover { background: var(--red); }
+.copy-prompt:active { transform: translate(0.6cqi, 0.6cqi); box-shadow: 0.3cqi 0.3cqi 0 var(--ink); }
+.copy-prompt:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 .cover-series {
-	margin-top: 5%;
 	font: 700 2.4cqi/1 var(--sans);
 	letter-spacing: 0.3em;
 	color: var(--muted);
