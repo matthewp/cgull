@@ -26,7 +26,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// The cgull version as a string, e.g. "0.4.0". `cgull build` defines it.
+// The cgull version as a string, e.g. "0.5.0". `cgull build` defines it.
 #ifndef CGULL_VERSION
 #define CGULL_VERSION "unknown"
 #endif
