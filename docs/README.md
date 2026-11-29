@@ -10,7 +10,11 @@ lays them out (contents, running heads, index, search) and
 npm install
 npx cgull run -i /routing
 npm run dev
-npm run deploy
+npm run deploy   # by hand; normally not needed
 ```
+
+Cloudflare Workers Builds deploys it to cgull.org on every push to `main`
+(Worker `cgull-docs`, root directory `docs`, deploy command
+`npx wrangler deploy`, which runs `cgull build` first).
 
 Page text conventions are at the top of `src/render.c`.
