@@ -40,7 +40,7 @@ const ref_entry reference[] = {
 	 "A function that runs before the handler. It returns <code>true</code> "
 	 "to carry on, or <code>false</code> to stop and send whatever it has "
 	 "written to <code>res</code>."},
-	{"CGULL_VERSION", "Types and Macros", "#define CGULL_VERSION \"0.5.0\"",
+	{"CGULL_VERSION", "Types and Macros", "#define CGULL_VERSION \"0.6.0\"",
 	 "The cgull version, as a string literal. <code>cgull build</code> "
 	 "defines it on the command line; the header defines it as "
 	 "<code>\"unknown\"</code> otherwise."},
