@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        # cg_fetch's tests need JavaScript Promise Integration, which Node
+        # has had since 24.
+        node-version: 24.x
+    # About 120 MB; cgull downloads it on the first build otherwise.
+    - name: Cache wasi-sdk
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/wasi-sdk
+        key: wasi-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/cgull.js') }}
+    - name: Get wasi-sdk
+      run: node bin/cgull.js setup
+    - name: Test
+      run: npm test

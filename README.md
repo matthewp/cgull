@@ -90,6 +90,18 @@ npm test          # builds test/fixture as wasm and natively; checks both
 Appendix A covers every name in `cgull.h`. Add an entry to
 `docs/src/reference.c` whenever the header gains one.
 
+## Releasing
+
+Bump `version` in `package.json`, commit, and push a tag named after it:
+
+```sh
+git tag v0.3.0 && git push origin main v0.3.0
+```
+
+`.github/workflows/release.yml` then tests, publishes `create-cgull` to npm
+with trusted publishing (no token; npm trusts that workflow), makes the
+GitHub release, and deploys the Book.
+
 ## Documentation
 
 The full manual is `docs/`, itself a cgull program, deployed at
