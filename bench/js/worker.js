@@ -23,7 +23,7 @@ import text_tutorial from "../../docs/src/pages/tutorial.html";
 
 import pkg from "../../package.json";
 const CGULL_VERSION = pkg.version;
-const STYLE_VERSION = "10";
+const STYLE_VERSION = "11";
 const SOURCE_URL = "https://github.com/matthewp/cgull";
 const AGENT_PROMPT =
 	"Read https://cgull.org/start.md and follow it to start a new cgull " +
@@ -81,21 +81,140 @@ function refFind(name) {
 
 // --- render.c ------------------------------------------------------------------
 
-function writeEscaped(out, t) {
+// --- highlight.c -------------------------------------------------------------------
+
+const isSpace = (c) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\v" || c === "\f";
+const isDigit = (c) => c >= "0" && c <= "9";
+const isAlpha = (c) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+const isAlnum = (c) => isAlpha(c) || isDigit(c);
+
+function detect(t) {
+	const s = t.replace(/^[ \t\n\r\v\f]+/, "");
+	if (s.startsWith("$ ")) return "sh";
+	if (s[0] === "{" || s[0] === '"') return "json";
+	if (t.includes('from "') || t.includes("bindings.") || t.includes("defineConfig")) return "ts";
+	return "c";
+}
+
+function escText(t) {
 	let r = "";
 	for (let i = 0; i < t.length; i++) {
-		if (t.startsWith("<i>", i)) {
-			r += "<i>";
-			i += 2;
-		} else if (t.startsWith("</i>", i)) {
-			r += "</i>";
-			i += 3;
-		} else {
+		if (t.startsWith("<i>", i)) (r += "<i>"), (i += 2);
+		else if (t.startsWith("</i>", i)) (r += "</i>"), (i += 3);
+		else {
 			const c = t[i];
 			r += c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c;
 		}
 	}
-	out.push(r);
+	return r;
+}
+
+const span = (cls, t) => `<span class=${cls}>${escText(t)}</span>`;
+
+const C_KEYWORDS = new Set("if else for while do return break continue switch case default goto sizeof static const extern struct union enum typedef volatile inline true false NULL".split(" "));
+const C_TYPES = new Set("void char short int long float double unsigned signed bool size_t va_list uint32_t int64_t cg_req cg_res cg_rows cg_d1 cg_fetch cg_handler cg_middleware FILE".split(" "));
+const TS_KEYWORDS = new Set("import export default from const let function return true false null type with".split(" "));
+
+function literalEnd(t, s) {
+	const q = t[s++];
+	for (; s < t.length && t[s] !== "\n"; s++) {
+		if (t[s] === "\\" && s + 1 < t.length) s++;
+		else if (t[s] === q) return s + 1;
+	}
+	return s;
+}
+
+function code(lang, t) {
+	let out = "";
+	let run = 0;
+	let s = 0;
+	let lineStart = true;
+	const flush = () => ((out += escText(t.slice(run, s))), (run = s));
+	while (s < t.length) {
+		let e = s;
+		if (t.startsWith("<i>", s) || t.startsWith("</i>", s)) {
+			s += t[s + 1] === "/" ? 4 : 3;
+			continue;
+		}
+		if (lang === "c" && lineStart && t[s] === "#") {
+			while (e < t.length && t[e] !== "\n" && !t.startsWith("//", e)) e++;
+			flush();
+			out += span("pp", t.slice(s, e));
+		} else if (lang !== "json" && t.startsWith("//", s)) {
+			while (e < t.length && t[e] !== "\n") e++;
+			flush();
+			out += span("com", t.slice(s, e));
+		} else if (lang !== "json" && t.startsWith("/*", s)) {
+			let close = s + 2;
+			while (close < t.length && !t.startsWith("*/", close)) close++;
+			e = close < t.length ? close + 2 : t.length;
+			flush();
+			out += span("com", t.slice(s, e));
+		} else if (t[s] === '"' || t[s] === "'" || (lang === "ts" && t[s] === "`")) {
+			e = literalEnd(t, s);
+			flush();
+			out += span("str", t.slice(s, e));
+		} else if (isDigit(t[s]) && (s === run || !isAlnum(t[s - 1]))) {
+			while (e < t.length && (isAlnum(t[e]) || t[e] === ".")) e++;
+			flush();
+			out += span("num", t.slice(s, e));
+		} else if (isAlpha(t[s]) || t[s] === "_") {
+			while (e < t.length && (isAlnum(t[e]) || t[e] === "_")) e++;
+			const word = t.slice(s, e);
+			const ref = lang === "c" ? refFind(word) : null;
+			const kw = lang === "ts" ? TS_KEYWORDS : lang === "c" ? C_KEYWORDS : null;
+			if (ref) {
+				flush();
+				out += `<a class=fn href="/reference#${ref.name}">${escText(word)}</a>`;
+			} else if (kw && kw.has(word)) {
+				flush();
+				out += span("kw", word);
+			} else if (lang === "c" && C_TYPES.has(word)) {
+				flush();
+				out += span("ty", word);
+			} else {
+				s = e;
+				lineStart = false;
+				continue;
+			}
+		} else {
+			if (t[s] === "\n") lineStart = true;
+			else if (!isSpace(t[s])) lineStart = false;
+			s++;
+			continue;
+		}
+		s = run = e;
+		lineStart = false;
+	}
+	flush();
+	return out;
+}
+
+function shell(t) {
+	let out = "";
+	let s = 0;
+	while (s < t.length) {
+		let eol = t.indexOf("\n", s);
+		if (eol < 0) eol = t.length;
+		const line = t.slice(s, eol);
+		if (line.startsWith("$ ")) {
+			out += span("prompt", "$");
+			let hash = 1;
+			while (hash < line.length && !(line[hash] === "#" && line[hash - 1] === " ")) hash++;
+			out += escText(line.slice(1, hash));
+			if (hash < line.length) out += span("com", line.slice(hash));
+		} else {
+			out += escText(line);
+		}
+		if (eol < t.length) out += "\n";
+		s = eol + 1;
+	}
+	return out;
+}
+
+function highlight(out, t) {
+	const lang = detect(t);
+	out.push(lang === "sh" ? shell(t) : code(lang, t));
 }
 
 function renderText(out, ch, html) {
@@ -111,7 +230,7 @@ function renderText(out, ch, html) {
 			if (openEnd < 0 || close < 0) break;
 			flush();
 			out.push(html.slice(s, openEnd + 1));
-			writeEscaped(out, html.slice(openEnd + 1, close));
+			highlight(out, html.slice(openEnd + 1, close));
 			out.push("</pre>");
 			s = run = close + 6;
 		} else if (ch && ch.label && html.startsWith("<h2>", s)) {

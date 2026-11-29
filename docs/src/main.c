@@ -67,7 +67,7 @@ static chapter chapters[] = {
 	"app (Cloudflare Workers in C) with me."
 
 // Bump when public/book.css changes, so browsers fetch the new one.
-#define STYLE_VERSION "10"
+#define STYLE_VERSION "11"
 
 // Roughly what a page of the printed book held.
 #define PAGE_CHARS 2600

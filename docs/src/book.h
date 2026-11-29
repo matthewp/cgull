@@ -37,6 +37,9 @@ struct chapter {
 // <h2>s, exercises, linked <code>cg_*</code>, <pre> escaped for you).
 void render_text(cg_res *res, const chapter *ch, const char *html);
 
+// Writes n bytes of code from a <pre>, escaped and highlighted.
+void highlight(cg_res *res, const char *s, size_t n);
+
 void generate_reference(cg_res *res, const chapter *ch);
 void generate_index(cg_res *res, const chapter *ch);
 
