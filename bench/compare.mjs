@@ -27,7 +27,7 @@ const { handle } = await import("./js/worker.js");
 const wasm = new WebAssembly.Module(fs.readFileSync(new URL("../docs/build/app.wasm", import.meta.url)));
 
 const pages = ["/", "/tutorial", "/cli", "/routing", "/requests", "/responses", "/memory",
-	"/environment", "/bindings", "/json", "/internals", "/reference", "/index", "/start.md", "/search?q=cookie",
+	"/environment", "/bindings", "/json", "/internals", "/reference", "/performance", "/index", "/start.md", "/search?q=cookie",
 	"/search?q=cg_form", "/search?q=", "/search?q=%3Cnope%3E", "/chapter-13", "/a/b", "/routing/"];
 
 const c = (p, init) => runCgi(wasm, new Request("https://cgull.org" + p, init));
@@ -57,9 +57,9 @@ const time = async (fn, p) => {
 	t.sort((x, y) => x - y);
 	return [t[N >> 1], t[Math.floor(N * 0.99)]];
 };
-console.log("page".padEnd(20), "cgull median / p99".padEnd(24), "JS median / p99".padEnd(24), "JS is");
+console.log("page".padEnd(20), "cgull median / p99".padEnd(24), "JS median / p99".padEnd(24), "cgull is");
 for (const p of ["/", "/tutorial", "/reference", "/index", "/search?q=cookie", "/start.md", "/chapter-13"]) {
 	const [cm, c99] = await time(c, p);
 	const [jm, j99] = await time(js, p);
-	console.log(p.padEnd(20), `${cm.toFixed(3)} / ${c99.toFixed(3)} ms`.padEnd(24), `${jm.toFixed(3)} / ${j99.toFixed(3)} ms`.padEnd(24), `${(cm / jm).toFixed(1)}x faster`);
+	console.log(p.padEnd(20), `${cm.toFixed(3)} / ${c99.toFixed(3)} ms`.padEnd(24), `${jm.toFixed(3)} / ${j99.toFixed(3)} ms`.padEnd(24), cm <= jm ? `${(jm / cm).toFixed(1)}x faster` : `${(cm / jm).toFixed(1)}x slower`);
 }

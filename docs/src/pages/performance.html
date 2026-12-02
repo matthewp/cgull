@@ -1,0 +1,98 @@
+<p>How fast is a Worker written in C, compared with the same Worker
+written in JavaScript, the language Workers were made for? To find out,
+this book was written twice. Its C program is the one you are reading;
+the other is the same program ported line for line to an ordinary
+JavaScript Worker. The two serve the same pages, byte for byte: status,
+headers and body.</p>
+
+<h2>The Results</h2>
+
+<p>Both were deployed the same way, on <code>workers.dev</code> with the
+same static files, and sent 2,100 requests each at the same time: 300 to
+each of seven pages (the cover, Chapter 1, Appendix A, the index, a
+search, <code>/start.md</code> and a page that isn't there), eight at a
+time. CPU time is Cloudflare's own measurement, from the Workers
+analytics; it is what Workers bill for, and what decides how much one
+machine can serve.</p>
+
+<table>
+<tr><th>CPU per request</th><th>cgull</th><th>JavaScript</th><th>cgull is</th></tr>
+<tr><td>p50</td><td class=num>0.76&nbsp;ms</td><td class=num>0.98&nbsp;ms</td><td class=num>1.3&times;&nbsp;faster</td></tr>
+<tr><td>p90</td><td class=num>1.17&nbsp;ms</td><td class=num>2.39&nbsp;ms</td><td class=num>2.0&times;&nbsp;faster</td></tr>
+<tr><td>p99</td><td class=num>3.88&nbsp;ms</td><td class=num>5.30&nbsp;ms</td><td class=num>1.4&times;&nbsp;faster</td></tr>
+<tr><td>p99.9</td><td class=num>6.19&nbsp;ms</td><td class=num>8.75&nbsp;ms</td><td class=num>1.4&times;&nbsp;faster</td></tr>
+</table>
+
+<p>Neither had any errors.</p>
+
+<p>A percentile is a point in the line of requests sorted from fastest
+to slowest. The median, p50, is the request in the middle; p90 is the one nine
+tenths of the way along, with only one in ten slower; p99 and p99.9 are
+the slowest one in a hundred and one in a thousand. The median says what
+a typical request costs, the higher percentiles how bad the bad ones
+get.</p>
+
+<p>The C Worker is faster at every point, and the gap is widest at p90.
+A JavaScript Worker's time varies more, with V8 compiling and optimizing
+as it goes and collecting garbage now and then; a cgull program starts
+every request from the same state, so its times stay close together.</p>
+
+<p>Visitors can't tell the difference. The median time to the first byte
+of a response, measured from Ohio, was 76 ms for cgull and 68 ms for
+JavaScript, and from one run to the next the network moves that by more
+than the difference between them. CPU time is a small part of a
+request's journey; it matters for what you pay and how much traffic a
+Worker can take, not for how quick the site feels.</p>
+
+<h2>In Node</h2>
+
+<p>Both can also be run in a single Node process, which separates out the
+program from the network and Cloudflare's machinery. The median time per
+request, over 2,000 requests to each page:</p>
+
+<table>
+<tr><th>Page</th><th>cgull</th><th>JavaScript</th></tr>
+<tr><td>The cover</td><td class=num>0.48&nbsp;ms</td><td class=num>0.46&nbsp;ms</td></tr>
+<tr><td>Chapter 1</td><td class=num>0.48&nbsp;ms</td><td class=num>0.61&nbsp;ms</td></tr>
+<tr><td>Appendix A</td><td class=num>0.85&nbsp;ms</td><td class=num>0.68&nbsp;ms</td></tr>
+<tr><td>The index</td><td class=num>0.64&nbsp;ms</td><td class=num>0.91&nbsp;ms</td></tr>
+<tr><td>A search</td><td class=num>0.49&nbsp;ms</td><td class=num>0.89&nbsp;ms</td></tr>
+<tr><td><code>/start.md</code></td><td class=num>0.12&nbsp;ms</td><td class=num>0.30&nbsp;ms</td></tr>
+<tr><td>A page that isn't there</td><td class=num>0.12&nbsp;ms</td><td class=num>0.28&nbsp;ms</td></tr>
+</table>
+
+<p>The small pages show cgull's fixed cost per request, which is low:
+the instance that runs the program is reused and reset, not made anew
+(Chapter 10). The large ones show the cost of the work itself.
+JavaScript wins on Appendix A, the longest page, where the work
+outweighs everything else.</p>
+
+<h2>Running It Yourself</h2>
+
+<p>Everything is in the <code>bench</code> directory of the <a
+href="https://github.com/matthewp/cgull/tree/main/bench"
+target=_blank>source</a>. <code>js/worker.js</code> is the JavaScript
+book. <code>compare.mjs</code> checks that the two answer alike, then
+times both in Node:</p>
+
+<pre>$ cd docs && npm install && npx cgull build
+$ cd ../bench && node compare.mjs</pre>
+
+<p>To measure them on Cloudflare, deploy both, send them the same
+requests with <code>load.mjs</code>, and a few minutes later, when the
+analytics have caught up, read the CPU times with
+<code>cpu.mjs</code>:</p>
+
+<pre>$ cd c && npm install && npx cf deploy && cd ..
+$ cd js && npm install && npx cf deploy && cd ..
+$ node load.mjs https://cgull-bench-c.<i>you</i>.workers.dev \
+      https://cgull-bench-js.<i>you</i>.workers.dev
+$ CLOUDFLARE_ACCOUNT_ID=<i>id</i> CLOUDFLARE_API_TOKEN=<i>token</i> \
+      node cpu.mjs <i>start-time</i> cgull-bench-c cgull-bench-js</pre>
+
+<p><code>load.mjs</code> prints the start time to give
+<code>cpu.mjs</code>. The token needs permission to read account
+analytics. Delete the two Workers afterwards with <code>npx cf workers
+delete <i>name</i> --force</code>.</p>
+
+<p>The figures above were measured on 2 December 2026.</p>

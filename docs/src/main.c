@@ -46,6 +46,9 @@ static const char text_json[] = {
 static const char text_internals[] = {
 #embed "pages/internals.html"
 	, 0};
+static const char text_performance[] = {
+#embed "pages/performance.html"
+	, 0};
 
 static chapter chapters[] = {
 	{"tutorial", "1", "A Tutorial Introduction", text_tutorial, NULL, 0, 0},
@@ -59,6 +62,7 @@ static chapter chapters[] = {
 	{"json", "9", "JSON and Cryptography", text_json, NULL, 0, 0},
 	{"internals", "10", "How cgull Works", text_internals, NULL, 0, 0},
 	{"reference", "A", "Reference Manual", NULL, generate_reference, 0, 0},
+	{"performance", "B", "Performance", text_performance, NULL, 0, 0},
 	{"index", NULL, "Index", NULL, generate_index, 0, 0},
 };
 #define NCHAPTERS (sizeof chapters / sizeof *chapters)

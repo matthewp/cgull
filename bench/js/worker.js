@@ -15,6 +15,7 @@ import text_environment from "../../docs/src/pages/environment.html";
 import text_internals from "../../docs/src/pages/internals.html";
 import text_json from "../../docs/src/pages/json.html";
 import text_memory from "../../docs/src/pages/memory.html";
+import text_performance from "../../docs/src/pages/performance.html";
 import text_preface from "../../docs/src/pages/preface.html";
 import text_requests from "../../docs/src/pages/requests.html";
 import text_responses from "../../docs/src/pages/responses.html";
@@ -49,6 +50,7 @@ const chapters = [
 	{ slug: "json", label: "9", title: "JSON and Cryptography", html: text_json },
 	{ slug: "internals", label: "10", title: "How cgull Works", html: text_internals },
 	{ slug: "reference", label: "A", title: "Reference Manual", html: null, generate: generate_reference },
+	{ slug: "performance", label: "B", title: "Performance", html: text_performance },
 	{ slug: "index", label: null, title: "Index", html: null, generate: generate_index },
 ];
 
