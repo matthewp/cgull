@@ -195,6 +195,13 @@ for (const [kind, send] of Object.entries(runners)) {
 			assert.match(await text("/encode?s=x&d=Zm9vY"), / back=\(invalid\) \(0\)$/);
 		});
 
+		test("sleep", async () => {
+			const start = performance.now();
+			assert.equal(await text("/sleep?ms=60"), "rested");
+			assert.equal(await text("/sleep?ms=40&nano=1"), "rested");
+			assert.ok(performance.now() - start >= 100);
+		});
+
 		test("big responses", async () => {
 			assert.equal((await text("/big?n=200000")).length, 2_000_000);
 		});
@@ -269,6 +276,16 @@ describe("pooling", () => {
 		} finally {
 			configure({ pool: true });
 		}
+	});
+
+	test("sleeping requests wait side by side, each in its own instance", async () => {
+		const start = performance.now();
+		const naps = Array.from({ length: 10 }, () =>
+			runCgi(wasm, new Request("https://example.com/sleep?ms=200")).then((r) => r.text()));
+		const checks = Array.from({ length: 10 }, () => fresh());
+		for (const got of await Promise.all(naps)) assert.equal(got, "rested");
+		for (const got of await Promise.all(checks)) assert.match(got, clean);
+		assert.ok(performance.now() - start < 1000);
 	});
 
 	test("after", () => server.close());

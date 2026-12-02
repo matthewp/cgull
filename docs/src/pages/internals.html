@@ -76,6 +76,7 @@ The shim provides only those a CGI program uses:</p>
 <tr><td><code>clock_time_get</code></td><td>Gives <code>Date.now()</code></td></tr>
 <tr><td><code>random_get</code></td><td>Fills a buffer from <code>crypto.getRandomValues</code></td></tr>
 <tr><td><code>proc_exit</code></td><td>Ends the program</td></tr>
+<tr><td><code>poll_oneoff</code></td><td>Waits on a clock, for <code>sleep</code>, by suspending the program (below) until a timer fires</td></tr>
 <tr><td><code>args_get</code>, <code>fd_close</code>, <code>fd_seek</code>, <code>fd_prestat_get</code></td><td>Report no arguments, no seeking, and no directories</td></tr>
 <tr><td><code>cgull.fetch</code>, <code>cgull.fetch_info</code></td><td>Not WASI: cgull's own, for <code>cg_fetch</code> (below)</td></tr>
 <tr><td><code>cgull.call</code>, <code>cgull.result</code></td><td>The same, for bindings (Chapter 8)</td></tr>

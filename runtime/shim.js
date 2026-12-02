@@ -7,6 +7,7 @@
 const ESUCCESS = 0;
 const EBADF = 8;
 const ENOSYS = 52;
+const ENOTSUP = 58;
 const ESPIPE = 70;
 
 class Exit {
@@ -349,12 +350,46 @@ function makeSlot(module, info) {
 		return piece.length;
 	};
 
+	// sleep, usleep and nanosleep: the C library asks poll_oneoff to wait
+	// on a clock, and the program is put aside, as for cg_fetch, until a
+	// timer fires. Waiting costs no CPU time on Workers. Only clock waits
+	// are supported; the program has no files or sockets to wait on.
+	const pollOneoff = async (inPtr, outPtr, nsubs, neventsPtr) => {
+		let wait = 0;
+		for (let i = 0; i < nsubs; i++) {
+			const sub = inPtr + i * 48;
+			if (view().getUint8(sub + 8) !== 0) return ENOTSUP;
+			let ns = view().getBigUint64(sub + 24, true);
+			if (view().getUint16(sub + 40, true) & 1) {
+				// An absolute time: on the clock clock_time_get gives.
+				const now = BigInt(Date.now()) * 1000000n;
+				ns = ns > now ? ns - now : 0n;
+			}
+			const ms = Number(ns / 1000000n);
+			if (i === 0 || ms < wait) wait = ms;
+		}
+		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+		// Every clock is reported done: one event each, no error.
+		for (let i = 0; i < nsubs; i++) {
+			const ev = outPtr + i * 32;
+			bytes().fill(0, ev, ev + 32);
+			view().setBigUint64(ev, view().getBigUint64(inPtr + i * 48, true), true);
+		}
+		view().setUint32(neventsPtr, nsubs, true);
+		return ESUCCESS;
+	};
+
 	const imports = {};
 	let suspends = false;
 	for (const imp of WebAssembly.Module.imports(module)) {
 		if (imp.kind !== "function") continue;
 		const ns = (imports[imp.module] ??= {});
-		if (imp.module === "wasi_snapshot_preview1" && wasi[imp.name]) {
+		if (imp.module === "wasi_snapshot_preview1" && imp.name === "poll_oneoff") {
+			if (typeof WebAssembly.Suspending !== "function")
+				throw new Error("sleep needs JavaScript Promise Integration (Workers, or Node.js 24 or later)");
+			ns[imp.name] = new WebAssembly.Suspending(pollOneoff);
+			suspends = true;
+		} else if (imp.module === "wasi_snapshot_preview1" && wasi[imp.name]) {
 			ns[imp.name] = wasi[imp.name];
 		} else if (imp.module === "cgull" && cgull[imp.name]) {
 			if (imp.name === "fetch" || imp.name === "call") {

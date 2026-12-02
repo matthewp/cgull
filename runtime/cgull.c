@@ -3,8 +3,10 @@
 // Nothing is freed. A program handles one request and exits, and on
 // Workers the whole instance is thrown away afterwards.
 
-// For getentropy, which strict C17 hides.
+// For getentropy, which strict C17 hides. (cgull's build defines it too.)
+#ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
+#endif
 
 #include "cgull.h"
 

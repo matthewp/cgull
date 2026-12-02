@@ -129,8 +129,11 @@ int main(void)
 - **Crashes are 500s.** `abort`, failed `assert`, bad memory access, or a
   nonzero `exit` turn into a 500 for that request only, with the reason in
   the logs.
-- The time from `time()` is right, but the clock doesn't move during a
-  request. Use `arc4random` for random numbers.
+- The time from `time()` is right, but the clock only moves while the
+  program waits (on a fetch, a binding or a sleep). Use `arc4random` for
+  random numbers.
+- `sleep`, `usleep` and `nanosleep` work, without using CPU: for backing
+  off after a 503, say. They pace only their own request, not the site.
 
 ## 5. Build and test quickly
 
@@ -151,8 +154,9 @@ add `"cflags": ["-fsanitize=address,undefined", "-g"]` under `"cgull"` in
 
 To try it in a browser, `npm run dev` (`cf dev`) serves it at
 http://localhost:5173 and recompiles when `src/` changes. `cgull run` and
-`cf dev` both read variables from `cloudflare.config.ts` and local secret
-values from `.dev.vars`.
+`cf dev` both read variables from `cloudflare.config.ts`, and local secret
+values as described in
+https://developers.cloudflare.com/workers/local-development/environment-variables/.
 
 ## 6. Deploy
 

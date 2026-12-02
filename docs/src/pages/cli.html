@@ -89,10 +89,8 @@ can read it. For any other kind of body, give its type:</p>
 $ npx cgull run -d '{"name":"Ada"}' -H 'content-type: application/json' /api/greet
 $ npx cgull run -X PUT -d @photo.jpg -H 'content-type: image/jpeg' /photos/1</pre>
 
-<p>The program sees the Worker's variables from
-<code>cloudflare.config.ts</code>, with any values in <code>.dev.vars</code>
-or <code>.env</code> on top, as under <code>cf dev</code>; <code>-e</code>
-overrides them. A program that uses <code>cg_fetch</code> makes its
+<p>The program sees the Worker's variables and local secrets as under
+<code>cf dev</code> (Section 7.1); <code>-e</code> overrides them. A program that uses <code>cg_fetch</code> makes its
 requests for real, and one that uses bindings gets the same local KV, D1
 and R2 data as <code>cf dev</code> (Section 8.8). The request's host is
 <code>localhost:5173</code>.</p>

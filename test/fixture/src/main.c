@@ -2,6 +2,8 @@
 #include <cgull.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "util.h"
 
@@ -104,6 +106,23 @@ static void fresh(cg_req *req, cg_res *res) {
 #endif
 	cg_text(res, 200, cg_sprintf("visits=%d dirty=%d left=%d heap=%p pages=%zu", visits, dirty, left,
 	                             (void *)probe, pages));
+}
+
+// Sleeps ?ms= milliseconds, with usleep, or nanosleep if ?nano=1, and says
+// how long it took by the clock.
+static void nap(cg_req *req, cg_res *res) {
+	long ms = atol(cg_query(req, "ms"));
+	struct timespec a, b;
+	clock_gettime(CLOCK_REALTIME, &a);
+	if (cg_query(req, "nano")) {
+		struct timespec t = {ms / 1000, (ms % 1000) * 1000000L};
+		nanosleep(&t, NULL);
+	} else {
+		usleep((useconds_t)ms * 1000);
+	}
+	clock_gettime(CLOCK_REALTIME, &b);
+	long took = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+	cg_text(res, 200, cg_sprintf("%s", took >= ms ? "rested" : "woke early"));
 }
 
 static void big(cg_req *req, cg_res *res) {
@@ -322,6 +341,7 @@ int main(void) {
 	cg_get("/bail", bail);
 	cg_any("/any", any);
 	cg_get("/big", big);
+	cg_get("/sleep", nap);
 	cg_get("/fresh", fresh);
 	cg_get("/admin", admin);
 	cg_get("/proxy", proxy);

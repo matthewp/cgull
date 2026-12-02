@@ -33,12 +33,12 @@ long page_size = size ? strtol(size, NULL, 10) : 20;</pre>
 
 <p>Variables reach the program as environment variables, so
 <code>getenv</code> works as well. Only strings are passed; bindings such
-as KV namespaces are left out. Locally, <code>cf dev</code> and
-<code>cgull run</code> take secrets' values, and any variable you want to
-change, from a file named <code>.dev.vars</code> (or <code>.env</code>), as
-<code>API_KEY=...</code> lines. The project's <code>.gitignore</code>
-leaves it out of the repository. <code>cgull run -e NAME=value</code> sets
-one for a single request.</p>
+as KV namespaces are left out. Locally, secrets' values come from a file
+kept out of the repository, as Cloudflare's <a
+href="https://developers.cloudflare.com/workers/local-development/environment-variables/" target=_blank>local
+development guide</a> describes; <code>cgull run</code> reads it as
+<code>cf dev</code> does. <code>cgull run -e NAME=value</code> sets a
+variable for a single request.</p>
 
 <h2>Logging</h2>
 
@@ -74,9 +74,10 @@ book's stylesheet and fonts are served this way, with a
 
 <p><code>time</code>, <code>clock_gettime</code> and
 <code>gettimeofday</code> give the real time, in UTC. One Workers quirk:
-the clock does not move while the program runs, only between requests,
-which prevents a kind of attack that measures time. So the time is right,
-but it can't be used to measure how long code takes.</p>
+the clock does not move while the program computes, only while it waits
+(on a fetch, a binding or a sleep), which prevents a kind of attack that
+measures time. So the time is right, but it can't be used to measure how
+long code takes.</p>
 
 <p>For random numbers, <code>arc4random</code>,
 <code>arc4random_uniform</code> and <code>getentropy</code> are
@@ -125,6 +126,27 @@ in all. Section 10.3 explains how the suspending works. It needs JavaScript
 Promise Integration, which Workers have; to try a program that fetches
 with <code>cgull run</code>, use Node.js 24 or later. Native builds can't
 fetch: <code>cg_fetch_send</code> returns 0 with an error saying so.</p>
+
+<h2>Sleeping</h2>
+
+<p><code>sleep</code>, <code>usleep</code> and <code>nanosleep</code>
+pause the program, as they would anywhere. Use them to wait before trying
+a request again, or to keep to an API's limit on requests a second:</p>
+
+<pre>cg_fetch *f = cg_fetch_get(url);
+for (int tries = 1; cg_fetch_status(f) == 503 && tries < 4; tries++) {
+	usleep(tries * 500000);    /* half a second, then one, then one and a half */
+	f = cg_fetch_get(url);
+}</pre>
+
+<p>A sleeping program is suspended, like one waiting on
+<code>cg_fetch</code>, so the time costs no CPU, and other requests run
+meanwhile. But the visitor waits too, so keep sleeps short. And a sleep
+paces only the request that makes it: two visitors at once, or requests
+served by different Cloudflare machines, sleep without knowing of each
+other. To keep a whole site under a limit, the count has to live
+somewhere they share, such as a Durable Object. Like fetching, sleeping
+needs Node.js 24 or later under <code>cgull run</code>.</p>
 
 <h2>What Isn't There</h2>
 
