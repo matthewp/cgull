@@ -112,8 +112,8 @@ int main(void)
 
 ## 4. Rules that are different from ordinary C
 
-- **Never free.** Each request runs in a fresh WebAssembly instance that is
-  thrown away afterwards. Strings from `cg_*` functions last until the
+- **Never free.** Each request starts with fresh memory, which is wiped
+  afterwards. Strings from `cg_*` functions last until the
   request ends; do not `free` them. Don't keep state in globals between
   requests; it is gone. Use cookies or the URL.
 - **Escape everything from the request.** Use `cg_esc` for HTML,

@@ -8,7 +8,7 @@ import path from "node:path";
 import { before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { cgiEnv, parseResponse, runCgi } from "../runtime/shim.js";
+import { cgiEnv, configure, parseResponse, runCgi } from "../runtime/shim.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, "fixture");
@@ -201,11 +201,77 @@ for (const [kind, send] of Object.entries(runners)) {
 	});
 }
 
-test("instances don't share memory", async () => {
-	const a = await runCgi(wasm, new Request("https://example.com/users/1"));
-	const b = await runCgi(wasm, new Request("https://example.com/users/2"));
-	assert.equal(await a.text(), "user=1 post=-");
-	assert.equal(await b.text(), "user=2 post=-");
+describe("pooling", () => {
+	// Instances are reused, reset in between; every request should find the
+	// program as if it were the first.
+	let server, slow;
+	before(async () => {
+		const http = await import("node:http");
+		server = http.createServer((req, res) => setTimeout(() => res.end("ok"), 30));
+		await new Promise((r) => server.listen(0, "127.0.0.1", r));
+		slow = `http://127.0.0.1:${server.address().port}/`;
+	});
+	// What the program found, and (with pages) how big its memory is.
+	const fresh = async (q = {}, pages = false) => {
+		const res = await runCgi(wasm, new Request(`https://example.com/fresh?${new URLSearchParams(q)}`));
+		const text = await res.text();
+		return pages ? text : text.replace(/ pages=\d+$/, "");
+	};
+	const clean = /^visits=1 dirty=0 left=0 heap=0x[0-9a-f]+$/;
+
+	test("globals, the heap and the stack start over", async () => {
+		const first = await fresh();
+		assert.match(first, clean);
+		// Memory doesn't creep: the heap starts in the same place every time
+		// (for requests of the same size, as the environment is on the heap).
+		for (let i = 0; i < 50; i++) assert.equal(await fresh(), first);
+	});
+
+	test("memory grown once is reused, not grown again", async () => {
+		const grow = { grow: 3 << 20 };
+		const first = await fresh(grow, true);
+		for (let i = 0; i < 20; i++) assert.equal(await fresh(grow, true), first);
+	});
+
+	test("memory grown by one request is zeroed for the next", async () => {
+		const first = await fresh();
+		for (const grow of [1 << 20, 4 << 20, 1 << 20]) {
+			assert.match(await fresh({ grow }), clean);
+			assert.equal(await fresh(), first);
+		}
+	});
+
+	test("an instance that grew big isn't kept", async () => {
+		const first = await fresh();
+		assert.match(await fresh({ grow: 24 << 20 }), clean);
+		assert.equal(await fresh(), first);
+	});
+
+	test("after a crash or an exit", async () => {
+		const first = await fresh();
+		assert.equal((await runCgi(wasm, new Request("https://example.com/crash"))).status, 500);
+		assert.equal((await runCgi(wasm, new Request("https://example.com/bail"))).status, 500);
+		assert.equal(await fresh(), first);
+	});
+
+	test("requests in flight at once each have their own instance", async () => {
+		const all = await Promise.all(Array.from({ length: 40 }, (_, i) => fresh({ wait: slow, ...(i % 5 ? {} : { grow: 1 << 20 }) })));
+		for (const got of all) assert.match(got, clean);
+		const again = await Promise.all(Array.from({ length: 40 }, () => fresh({ wait: slow })));
+		for (const got of again) assert.match(got, clean);
+	});
+
+	test("without pooling, a new instance every time", async () => {
+		configure({ pool: false });
+		try {
+			assert.match(await fresh(), clean);
+			assert.match(await fresh(), clean);
+		} finally {
+			configure({ pool: true });
+		}
+	});
+
+	test("after", () => server.close());
 });
 
 test("the wasm imports nothing but WASI and cgull's fetch", () => {

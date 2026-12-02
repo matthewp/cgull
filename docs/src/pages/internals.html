@@ -29,7 +29,7 @@ line first. The library is a convenient way to write such a program;
 underneath, it is the same arrangement.</p>
 
 <p>CGI fell out of favour because starting a process per request was slow.
-Starting a WebAssembly instance is not, which is what makes the old
+Starting a WebAssembly program is not, which is what makes the old
 arrangement work again.</p>
 
 <h2>The Request Going In</h2>
@@ -61,7 +61,8 @@ value wins. The body is given to the program as standard input.</p>
 <h2>The Shim</h2>
 
 <p>The JavaScript side, <code>shim.js</code>, compiles the module once,
-when the Worker starts, and makes a new instance of it for each request.
+when the Worker starts, and runs each request in an instance of it,
+reused from one request to the next as described below.
 The module is built for WASI, the WebAssembly System Interface, which
 gives C's standard library the calls it needs from an operating system.
 The shim provides only those a CGI program uses:</p>
@@ -119,6 +120,45 @@ becomes the response's body as a stream.</p>
 
 <p>The Worker itself, <code>build/worker.js</code>, is a few lines: it
 passes each request, and the Worker's string variables, to the shim.</p>
+
+<h2>Reusing Instances</h2>
+
+<p>An instance of a WebAssembly program is its memory and a few globals
+around the shared compiled code. Making one takes longer than most
+requests take to run, so the shim keeps instances and reuses them. When
+a request is done, its instance is reset to the state it was in before
+the program first ran:</p>
+
+<ul>
+<li>Its memory is overwritten with a copy, taken when the first instance
+was made, of how memory looked then: the program's initial data and
+nothing else.</li>
+<li>Memory the request grew is zeroed, since memory can't shrink, so
+nothing of one request shows through in the next.</li>
+<li>The stack pointer, the one global that changes as the program runs,
+is put back. The build exports it for this.</li>
+</ul>
+
+<p>To the program, every request is the first. Resetting takes a few
+microseconds, against the tenths of a millisecond a new instance costs,
+and for this book it cut the time spent per request by nearly three
+quarters.</p>
+
+<p>One part of the C library had to change for this. <code>malloc</code>
+gets memory from <code>sbrk</code>, and the standard <code>sbrk</code>
+grows from the end of memory as it finds it. After a reset, memory is
+still as large as the last request left it, while <code>malloc</code>
+starts again from the beginning, and it would grow memory on every
+request. cgull's runtime has its own <code>sbrk</code>, which keeps its
+place in memory, where the reset rewinds it, and uses memory already
+grown before growing more.</p>
+
+<p>A request never shares an instance with another in flight. While some
+requests wait on <code>cg_fetch</code> or a binding, others are given
+instances of their own, so there are as many as are running at once. An
+instance that traps is thrown away rather than reset, so a bad pointer
+still spoils only its own request, and so is one that grew past 16
+megabytes, so that a rare large request doesn't hold on to its memory.</p>
 
 <h2>Native Builds</h2>
 

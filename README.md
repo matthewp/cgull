@@ -37,12 +37,13 @@ uses (`runtime/shim.js`). A project is an ordinary `cf` project:
 plugin (`create-cgull/vite`) compiles the C before `cf dev`, `cf build`
 and `cf deploy`.
 
-For each request the shim starts a fresh instance of the module. The
-request goes in the CGI way, as environment variables (`REQUEST_METHOD`,
+For each request the shim runs the module from `main()` with fresh
+memory. The request goes in the CGI way, as environment variables (`REQUEST_METHOD`,
 `REQUEST_URI`, `HTTP_*`, ...) and stdin. The shim then parses what the
 program writes to stdout (headers, a blank line, the body) into a
-`Response`. It implements only the WASI calls a CGI program needs. The
-instance is thrown away after the request, so:
+`Response`. It implements only the WASI calls a CGI program needs.
+Instances are reused, for speed, but after each request the instance's
+memory is reset to how it was before the program first ran, so:
 
 - **Never free anything.** All memory goes when the request ends. Strings
   from `cg_*` functions are valid for the whole request.

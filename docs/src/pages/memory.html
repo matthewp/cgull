@@ -3,13 +3,13 @@ programs mostly don't, because of one decision about how they are run.
 This chapter explains that decision, and then the functions that make
 strings.</p>
 
-<h2>One Request, One Instance</h2>
+<h2>Every Request Starts Afresh</h2>
 
-<p>Each request runs in a new instance of the program. It starts with
+<p>Each request runs the program as if for the first time. It starts with
 fresh memory, its globals at their initial values, and runs from the top
-of <code>main</code>. When the response has been sent, the instance is
-discarded. A second request, even one arriving a moment later, knows
-nothing of the first.</p>
+of <code>main</code>. When the response has been sent, its memory is
+wiped. A second request, even one arriving a moment later, knows nothing
+of the first.</p>
 
 <p>This has three consequences. Nothing needs freeing, as the next
 section explains. A bug that corrupts memory spoils one response, not
@@ -17,15 +17,16 @@ every response after it. And a program can't remember anything between
 requests in a global variable; whatever must last has to live somewhere
 else, such as a cookie, the URL, or, in time, a database.</p>
 
-<p>Starting an instance is cheap: the compiled code is shared, and only
-the memory is new. For a program of moderate size it takes a fraction of
-a millisecond.</p>
+<p>None of this costs much. The program is compiled once, when the
+Worker starts, and the instances that run it are reused: after each
+request, an instance's memory is put back as it was before the program
+first ran, which takes a few microseconds. Chapter 10 has the details.</p>
 
 <h2>Never Free</h2>
 
 <p>A cgull program allocates as it likes, with <code>malloc</code> or
 with the library's functions, and frees nothing. The memory is
-reclaimed all at once, by discarding the instance, when the request ends.
+reclaimed all at once, by wiping it, when the request ends.
 Every string the library returns is valid until then, so there is no
 question of who owns what:</p>
 

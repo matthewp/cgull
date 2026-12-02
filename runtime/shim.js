@@ -26,23 +26,36 @@ export function stringVars(env = {}) {
 // env is the Worker's env: its strings become environment variables, and
 // its bindings (KV, D1, ...) are what cg_kv_*, cg_d1_* and cg_call reach.
 export async function runCgi(module, request, workerEnv = {}) {
+	const info = moduleInfo(module);
 	const body = new Uint8Array(await request.arrayBuffer());
 	const env = { ...stringVars(workerEnv), ...cgiEnv(request, body.length) };
+	const ctx = {
+		environ: Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`)),
+		out: { 1: [], 2: [] },
+		stdin: body,
+		stdinPos: 0,
+		fetched: [],
+		results: [],
+		bindings: workerEnv,
+	};
 	let result;
+	const slot = acquire(module, info);
 	try {
-		result = await run(module, env, body, workerEnv);
+		result = await runOn(slot, ctx);
 	} catch (e) {
-		// A trap: abort(), a failed assert(), a bad memory access.
+		// A trap: abort(), a failed assert(), a bad memory access. The
+		// instance is thrown away, never pooled.
 		console.error(`cgull: the program crashed: ${e}`);
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
-	const { stdout, stderr, code } = result;
+	release(info, slot);
+	const { stderr, code } = result;
 	if (stderr.length) console.log(new TextDecoder().decode(stderr).trimEnd());
 	if (code !== 0) {
 		console.error(`cgull: the program exited with status ${code}`);
 		return new Response("Internal Server Error\n", { status: 500 });
 	}
-	const response = parseResponse(stdout);
+	const response = parseResponse(result.stdout);
 	const serve = response.headers.get("x-cgull-r2-serve");
 	return serve ? serveR2(request, response, workerEnv, serve) : response;
 }
@@ -106,22 +119,22 @@ export function cgiEnv(request, contentLength) {
 	return env;
 }
 
-async function run(module, env, stdin, bindings) {
-	const environ = Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`));
-	const out = { 1: [], 2: [] };
-	let stdinPos = 0;
-	let memory;
-	const view = () => new DataView(memory.buffer);
-	const bytes = () => new Uint8Array(memory.buffer);
+// One instance of the program and its imports. The imports find the
+// current request's state in slot.ctx, so one instance can serve request
+// after request when pooled (see acquire), each from a reset memory.
+function makeSlot(module, info) {
+	const slot = { ctx: null, memory: null, instance: null };
+	const view = () => new DataView(slot.memory.buffer);
+	const bytes = () => new Uint8Array(slot.memory.buffer);
 
 	const wasi = {
 		environ_sizes_get(countPtr, sizePtr) {
-			view().setUint32(countPtr, environ.length, true);
-			view().setUint32(sizePtr, environ.reduce((n, e) => n + e.length, 0), true);
+			view().setUint32(countPtr, slot.ctx.environ.length, true);
+			view().setUint32(sizePtr, slot.ctx.environ.reduce((n, e) => n + e.length, 0), true);
 			return ESUCCESS;
 		},
 		environ_get(ptrsPtr, bufPtr) {
-			for (const [i, e] of environ.entries()) {
+			for (const [i, e] of slot.ctx.environ.entries()) {
 				view().setUint32(ptrsPtr + i * 4, bufPtr, true);
 				bytes().set(e, bufPtr);
 				bufPtr += e.length;
@@ -137,6 +150,7 @@ async function run(module, env, stdin, bindings) {
 			return ESUCCESS;
 		},
 		fd_write(fd, iovs, iovsLen, nwrittenPtr) {
+			const out = slot.ctx.out;
 			if (!out[fd]) return EBADF;
 			let n = 0;
 			for (let i = 0; i < iovsLen; i++) {
@@ -150,13 +164,14 @@ async function run(module, env, stdin, bindings) {
 		},
 		fd_read(fd, iovs, iovsLen, nreadPtr) {
 			if (fd !== 0) return EBADF;
+			const c = slot.ctx;
 			let n = 0;
-			for (let i = 0; i < iovsLen && stdinPos < stdin.length; i++) {
+			for (let i = 0; i < iovsLen && c.stdinPos < c.stdin.length; i++) {
 				const ptr = view().getUint32(iovs + i * 8, true);
 				const len = view().getUint32(iovs + i * 8 + 4, true);
-				const chunk = stdin.subarray(stdinPos, stdinPos + len);
+				const chunk = c.stdin.subarray(c.stdinPos, c.stdinPos + len);
 				bytes().set(chunk, ptr);
-				stdinPos += chunk.length;
+				c.stdinPos += chunk.length;
 				n += chunk.length;
 			}
 			view().setUint32(nreadPtr, n, true);
@@ -194,7 +209,6 @@ async function run(module, env, stdin, bindings) {
 	};
 
 	// cg_fetch: see "Outgoing requests" in cgull.c.
-	const fetched = [];
 	const cgull = {
 		fetch: async (headPtr, headLen, bodyPtr, bodyLen) => {
 			const [method, url, ...lines] = decoder.decode(bytes().slice(headPtr, headPtr + headLen)).split("\n");
@@ -213,11 +227,11 @@ async function run(module, env, stdin, bindings) {
 			} catch (e) {
 				got.error = encoder.encode(String(e?.message ?? e));
 			}
-			fetched.push(got);
-			return fetched.length - 1;
+			slot.ctx.fetched.push(got);
+			return slot.ctx.fetched.length - 1;
 		},
 		fetch_info(id, what, namePtr, nameLen, buf, cap) {
-			const got = fetched[id];
+			const got = slot.ctx.fetched[id];
 			if (!got) return -1;
 			if (what === 0) return got.status;
 			let piece = what === 1 ? got.body : what === 3 ? got.error : null;
@@ -232,8 +246,7 @@ async function run(module, env, stdin, bindings) {
 	};
 
 	// Bindings: see "Bindings" in cgull.c.
-	const results = [];
-	const done = (r) => results.push({ state: 0, ...r }) - 1;
+	const done = (r) => slot.ctx.results.push({ state: 0, ...r }) - 1;
 	const bindingCall = async (argsPtr, argsLen) => {
 		const args = readArgs(bytes().slice(argsPtr, argsPtr + argsLen));
 		const text = (i) => decoder.decode(args[i] ?? new Uint8Array());
@@ -257,7 +270,7 @@ async function run(module, env, stdin, bindings) {
 				}
 				return done({ data: new Uint8Array(out) });
 			}
-			const b = bindings?.[name];
+			const b = slot.ctx.bindings?.[name];
 			if (b == null || typeof b !== "object")
 				throw new Error(`no binding named ${name}; is it in cloudflare.config.ts?`);
 			switch (op) {
@@ -322,12 +335,12 @@ async function run(module, env, stdin, bindings) {
 					throw new Error(`unknown operation ${op}`);
 			}
 		} catch (e) {
-			return results.push({ state: 2, error: encoder.encode(String(e?.message ?? e)) }) - 1;
+			return slot.ctx.results.push({ state: 2, error: encoder.encode(String(e?.message ?? e)) }) - 1;
 		}
 	};
 	cgull.call = bindingCall;
 	cgull.result = (id, what, buf, cap) => {
-		const r = results[id];
+		const r = slot.ctx.results[id];
 		if (!r) return -1;
 		if (what === 0) return r.state;
 		const piece = what === 1 ? r.data : r.error;
@@ -357,18 +370,83 @@ async function run(module, env, stdin, bindings) {
 		}
 	}
 
-	const instance = new WebAssembly.Instance(module, imports);
-	memory = instance.exports.memory;
+	slot.instance = new WebAssembly.Instance(module, imports);
+	slot.memory = slot.instance.exports.memory;
+	// A program that can suspend has to be started as a promise.
+	slot.start = suspends ? WebAssembly.promising(slot.instance.exports._start) : slot.instance.exports._start;
+	return slot;
+}
+
+async function runOn(slot, ctx) {
+	slot.ctx = ctx;
 	let code = 0;
 	try {
-		// A program that can suspend has to be started as a promise.
-		if (suspends) await WebAssembly.promising(instance.exports._start)();
-		else instance.exports._start();
+		await slot.start();
 	} catch (e) {
 		if (!(e instanceof Exit)) throw e;
 		code = e.code;
 	}
-	return { stdout: concat(out[1]), stderr: concat(out[2]), code };
+	return { stdout: concat(ctx.out[1]), stderr: concat(ctx.out[2]), code };
+}
+
+// --- Pooling ---------------------------------------------------------------
+//
+// Making an instance costs more than most requests, so instances are
+// reused. After each request, an instance is reset: memory back to a copy
+// taken before the program first ran, anything it grew since zeroed (so
+// nothing of one request can show through in the next), and the stack
+// pointer, the program's one changing global, put back. To the program,
+// every request is a fresh start, as in CGI. (The runtime's own sbrk is
+// what makes the reset work for malloc; see "Memory" in cgull.c.)
+//
+// A request never shares an instance with another in flight: while some
+// wait on fetches or bindings, the pool grows to as many as are in flight
+// at once. An instance that traps is thrown away, never reused, as is one
+// that grew big, so that a rare large request doesn't keep its memory.
+// Programs built before pooling (no __stack_pointer export) get a new
+// instance every time.
+
+const IDLE_MAX = 16;
+const MEMORY_MAX = 16 * 1024 * 1024;
+
+let pooling = true;
+// For tests: { pool: false } makes a new instance for every request.
+export function configure(options = {}) {
+	if ("pool" in options) pooling = !!options.pool;
+}
+
+const modules = new WeakMap();
+function moduleInfo(module) {
+	let info = modules.get(module);
+	if (!info) {
+		const exports = WebAssembly.Module.exports(module).map((e) => e.name);
+		info = { poolable: exports.includes("__stack_pointer"), idle: [], snapshot: null, sp: 0 };
+		modules.set(module, info);
+	}
+	return info;
+}
+
+function acquire(module, info) {
+	if (!pooling || !info.poolable) return makeSlot(module, info);
+	const slot = info.idle.pop();
+	if (slot) return slot;
+	const fresh = makeSlot(module, info);
+	if (!info.snapshot) {
+		info.snapshot = new Uint8Array(fresh.memory.buffer).slice();
+		info.sp = fresh.instance.exports.__stack_pointer.value;
+	}
+	return fresh;
+}
+
+function release(info, slot) {
+	slot.ctx = null;
+	if (!pooling || !info.poolable) return;
+	const mem = new Uint8Array(slot.memory.buffer);
+	if (mem.length > MEMORY_MAX || info.idle.length >= IDLE_MAX) return;
+	mem.set(info.snapshot);
+	if (mem.length > info.snapshot.length) mem.fill(0, info.snapshot.length);
+	slot.instance.exports.__stack_pointer.value = info.sp;
+	info.idle.push(slot);
 }
 
 const R2_COLUMNS = ["key", "size", "uploaded", "etag", "content_type"];

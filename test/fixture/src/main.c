@@ -74,6 +74,38 @@ static void any(cg_req *req, cg_res *res) {
 	cg_text(res, 200, cg_method(req));
 }
 
+// For the pooling tests: what a request finds left over from earlier ones.
+// ?grow= mallocs and dirties that many bytes; ?wait= fetches a URL, so
+// requests overlap.
+static int visits;
+static char scratch[16];
+static void *volatile grown; // so the compiler keeps the malloc
+
+static void fresh(cg_req *req, cg_res *res) {
+	visits++;
+	int dirty = scratch[0];
+	scratch[0] = 1;
+	unsigned char *probe = malloc(4096);
+	int left = 0;
+	for (int i = 0; i < 4096; i++) left |= probe[i];
+	memset(probe, 9, 4096);
+	const char *grow = cg_query(req, "grow");
+	if (grow) {
+		size_t n = strtoul(grow, NULL, 10);
+		grown = malloc(n);
+		memset(grown, 7, n);
+	}
+	const char *wait = cg_query(req, "wait");
+	if (wait) cg_fetch_get(wait);
+#ifdef __wasm__
+	size_t pages = __builtin_wasm_memory_size(0);
+#else
+	size_t pages = 0;
+#endif
+	cg_text(res, 200, cg_sprintf("visits=%d dirty=%d left=%d heap=%p pages=%zu", visits, dirty, left,
+	                             (void *)probe, pages));
+}
+
 static void big(cg_req *req, cg_res *res) {
 	int n = atoi(cg_query(req, "n"));
 	for (int i = 0; i < n; i++) cg_puts(res, "0123456789");
@@ -290,6 +322,7 @@ int main(void) {
 	cg_get("/bail", bail);
 	cg_any("/any", any);
 	cg_get("/big", big);
+	cg_get("/fresh", fresh);
 	cg_get("/admin", admin);
 	cg_get("/proxy", proxy);
 	cg_get("/chain", chain);

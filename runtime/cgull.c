@@ -1412,6 +1412,37 @@ bool cg_password_verify(const char *password, const char *stored) {
 	return cg_timingsafe_equal(got, want, want_len);
 }
 
+// --- Memory ----------------------------------------------------------------
+
+#ifdef __wasm__
+// malloc gets memory from sbrk. The C library's sbrk always grows from the
+// current end of memory, which is right for an instance used once. But the
+// shim reuses instances, resetting memory to how it was before the program
+// first ran (see "Pooling" in shim.js), and memory can't shrink: after a
+// reset, malloc would ask for more, and memory would grow on every request.
+// This sbrk keeps its break in memory, so the reset rewinds it, and reuses
+// memory already grown before growing more.
+extern unsigned char __heap_end;
+static uintptr_t brk_now;
+
+void *sbrk(intptr_t increment) {
+	if (!brk_now) brk_now = (uintptr_t)&__heap_end;
+	uintptr_t old = brk_now;
+	if (increment < 0) return (void *)-1;
+	uintptr_t want = old + (uintptr_t)increment;
+	uintptr_t have = __builtin_wasm_memory_size(0) * 65536u;
+	if (want > have) {
+		size_t pages = (want - have + 65535) / 65536;
+		if (__builtin_wasm_memory_grow(0, pages) == (size_t)-1) {
+			errno = ENOMEM;
+			return (void *)-1;
+		}
+	}
+	brk_now = want;
+	return (void *)old;
+}
+#endif
+
 // --- Running ---------------------------------------------------------------
 
 static const char *reason(int status) {

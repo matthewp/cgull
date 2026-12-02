@@ -33,9 +33,9 @@ $ npm run dev</pre>
 <p>Deployed, the program above answers <code>/hello/world</code> with a greeting, from
 whichever of Cloudflare's data centres is nearest the visitor. The program is the one you see: there
 is no event loop to start and no server to configure. Each request runs
-the program from the top of <code>main</code>, in a fresh instance with its
-own memory. When the response has been sent, the instance is thrown away,
-and with it everything the program allocated.</p>
+the program from the top of <code>main</code>, with fresh memory, as if
+for the first time. When the response has been sent, that memory is
+wiped, and with it everything the program allocated.</p>
 
 <p>That makes C an easier language for this than you might expect. You
 never call <code>free</code>, because nothing outlives the request. A
