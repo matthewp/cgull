@@ -365,10 +365,12 @@ function makeSlot(module, info) {
 				const now = BigInt(Date.now()) * 1000000n;
 				ns = ns > now ? ns - now : 0n;
 			}
-			const ms = Number(ns / 1000000n);
+			const ms = Number((ns + 999999n) / 1000000n);
 			if (i === 0 || ms < wait) wait = ms;
 		}
-		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+		// Timers may fire a little early by the clock; sleep must not.
+		const until = Date.now() + wait;
+		while (Date.now() < until) await new Promise((resolve) => setTimeout(resolve, until - Date.now()));
 		// Every clock is reported done: one event each, no error.
 		for (let i = 0; i < nsubs; i++) {
 			const ev = outPtr + i * 32;
