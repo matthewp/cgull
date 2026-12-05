@@ -323,7 +323,61 @@ static void missing(cg_req *req, cg_res *res) {
 	cg_html(res, 404, cg_sprintf("<p>no %s</p>", cg_esc(cg_path(req))));
 }
 
+// A request reaching into the room (with a CGULL_ROOM binding).
+static void room(cg_req *req, cg_res *res) {
+	cg_rows *who = cg_who();
+	if (!who) {
+		cg_text(res, 500, cg_error());
+		return;
+	}
+	int sent = cg_publish("news", cg_query(req, "say"));
+	cg_text(res, 200, cg_sprintf("who=%d first=%s sent=%d", cg_rows_count(who), cg_row_text(who, 0, "status"), sent));
+}
+
+// A line protocol over a connection, for the connection tests.
+static void conn(cg_conn *c) {
+	char line[256];
+	cg_conn_printf(c, "hello %s id=%s\r\n", cg_conn_remote(c), cg_conn_id(c));
+	while (cg_conn_readline(c, line, sizeof line) >= 0) {
+		if (!strncmp(line, "echo ", 5)) {
+			cg_conn_printf(c, "%s\r\n", line + 5);
+		} else if (!strcmp(line, "getc")) {
+			int a = cg_conn_getc(c), b = cg_conn_getc(c);
+			cg_conn_printf(c, "got %d %d\r\n", a, b);
+		} else if (!strncmp(line, "status ", 7)) {
+			cg_set_status(line + 7);
+		} else if (!strcmp(line, "who")) {
+			cg_rows *r = cg_who();
+			if (!r) cg_conn_printf(c, "error %s\r\n", cg_error());
+			for (int i = 0; i < cg_rows_count(r); i++)
+				cg_conn_printf(c, "%s:%s ", cg_row_text(r, i, "id"), cg_row_text(r, i, "status"));
+			cg_conn_puts(c, "\r\n");
+		} else if (!strncmp(line, "sub ", 4)) {
+			cg_subscribe(line + 4);
+		} else if (!strncmp(line, "unsub ", 6)) {
+			cg_unsubscribe(line + 6);
+		} else if (!strncmp(line, "pub ", 4)) {
+			char *topic = line + 4, *msg = strchr(topic, ' ');
+			if (msg) *msg++ = 0;
+			cg_conn_printf(c, "sent %d\r\n", cg_publish(topic, msg ? msg : ""));
+		} else if (!strncmp(line, "wait ", 5)) {
+			int mask = cg_conn_wait(c, atoi(line + 5));
+			cg_conn_printf(c, "woke %d\r\n", mask);
+			const char *topic, *msg;
+			while ((msg = cg_message(&topic))) cg_conn_printf(c, "msg %s %s\r\n", topic, msg);
+		} else if (!strcmp(line, "log")) {
+			cg_log("a line for the log");
+		} else if (!strcmp(line, "crash")) {
+			abort();
+		} else if (!strcmp(line, "quit")) {
+			cg_conn_puts(c, "bye\r\n");
+			return;
+		}
+	}
+}
+
 int main(void) {
+	cg_on_connect(conn);
 	cg_use(guard);
 	cg_get("/", root);
 	cg_get("/users/:id", user);
@@ -353,6 +407,7 @@ int main(void) {
 	cg_get("/encode", encode);
 	cg_get("/crypto/:op", crypto);
 	cg_any("/r2/:op", r2);
+	cg_get("/room", room);
 	cg_not_found(missing);
 	return cg_run();
 }

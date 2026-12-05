@@ -1,6 +1,7 @@
-// The cgull shim: runs a WASI (preview1) module as a CGI script. Each
-// request gets a fresh instance, with the request as environment variables
-// and stdin; the response is parsed from stdout. Only the few WASI calls a
+// The cgull shim: runs a WASI (preview1) module as a CGI script, and as a
+// TCP server the way inetd runs one (see "Connections"). Each request gets
+// a fresh instance, with the request as environment variables and stdin;
+// the response is parsed from stdout. Only the few WASI calls a
 // CGI program needs are real; anything else the module imports answers
 // ENOSYS.
 
@@ -123,7 +124,7 @@ export function cgiEnv(request, contentLength) {
 // One instance of the program and its imports. The imports find the
 // current request's state in slot.ctx, so one instance can serve request
 // after request when pooled (see acquire), each from a reset memory.
-function makeSlot(module, info) {
+function makeSlot(module, info, { connection = false } = {}) {
 	const slot = { ctx: null, memory: null, instance: null };
 	const view = () => new DataView(slot.memory.buffer);
 	const bytes = () => new Uint8Array(slot.memory.buffer);
@@ -153,11 +154,15 @@ function makeSlot(module, info) {
 		fd_write(fd, iovs, iovsLen, nwrittenPtr) {
 			const out = slot.ctx.out;
 			if (!out[fd]) return EBADF;
+			const conn = slot.ctx.conn;
 			let n = 0;
 			for (let i = 0; i < iovsLen; i++) {
 				const ptr = view().getUint32(iovs + i * 8, true);
 				const len = view().getUint32(iovs + i * 8 + 4, true);
-				out[fd].push(bytes().slice(ptr, ptr + len));
+				const chunk = bytes().slice(ptr, ptr + len);
+				if (conn && fd === 1) conn.send(chunk);
+				else if (conn) conn.log(chunk);
+				else out[fd].push(chunk);
 				n += len;
 			}
 			view().setUint32(nwrittenPtr, n, true);
@@ -253,6 +258,12 @@ function makeSlot(module, info) {
 		const text = (i) => decoder.decode(args[i] ?? new Uint8Array());
 		const [op, name] = [text(0), text(1)];
 		try {
+			// A connection's waiting and its room: see "Connections".
+			if (op.startsWith("conn.") || op.startsWith("room.")) {
+				const conn = slot.ctx.conn;
+				if (conn) return done(await connectionOp(conn, op, args, text));
+				return done(await requestRoomOp(slot.ctx.bindings, op, args, text));
+			}
 			// WebCrypto, for cg_sha256 and friends; no binding involved.
 			if (op.startsWith("crypto.")) {
 				const subtle = crypto.subtle;
@@ -381,12 +392,39 @@ function makeSlot(module, info) {
 		return ESUCCESS;
 	};
 
+	// A connection's stdin: waits until some input comes, or the end.
+	const readConnection = async (fd, iovs, iovsLen, nreadPtr) => {
+		if (fd !== 0) return EBADF;
+		const conn = slot.ctx.conn;
+		await conn.input();
+		let n = 0;
+		for (let i = 0; i < iovsLen && conn.chunks.length; i++) {
+			const ptr = view().getUint32(iovs + i * 8, true);
+			const len = view().getUint32(iovs + i * 8 + 4, true);
+			let left = len;
+			while (left && conn.chunks.length) {
+				const chunk = conn.chunks[0];
+				const piece = chunk.subarray(0, left);
+				bytes().set(piece, ptr + (len - left));
+				left -= piece.length;
+				n += piece.length;
+				if (piece.length === chunk.length) conn.chunks.shift();
+				else conn.chunks[0] = chunk.subarray(piece.length);
+			}
+		}
+		view().setUint32(nreadPtr, n, true);
+		return ESUCCESS;
+	};
+
 	const imports = {};
 	let suspends = false;
 	for (const imp of WebAssembly.Module.imports(module)) {
 		if (imp.kind !== "function") continue;
 		const ns = (imports[imp.module] ??= {});
-		if (imp.module === "wasi_snapshot_preview1" && imp.name === "poll_oneoff") {
+		if (connection && imp.module === "wasi_snapshot_preview1" && imp.name === "fd_read") {
+			ns[imp.name] = new WebAssembly.Suspending(readConnection);
+			suspends = true;
+		} else if (imp.module === "wasi_snapshot_preview1" && imp.name === "poll_oneoff") {
 			if (typeof WebAssembly.Suspending !== "function")
 				throw new Error("sleep needs JavaScript Promise Integration (Workers, or Node.js 24 or later)");
 			ns[imp.name] = new WebAssembly.Suspending(pollOneoff);
@@ -484,6 +522,237 @@ function release(info, slot) {
 	if (mem.length > info.snapshot.length) mem.fill(0, info.snapshot.length);
 	slot.instance.exports.__stack_pointer.value = info.sp;
 	info.idle.push(slot);
+}
+
+// --- Connections -----------------------------------------------------------
+//
+// A TCP connection runs the program once, for as long as it stays open,
+// like a program under inetd: the connection is stdin and stdout, and the
+// environment says where it comes from, in the variables tcpserver sets.
+// Reading stdin suspends the program until input comes, as cg_fetch does,
+// so a connection waiting on its caller costs no CPU time. Every
+// connection gets an instance of its own, never pooled.
+//
+// Connections belong to a room, where they can see one another (cg_who)
+// and send each other messages on topics (cg_publish, cg_subscribe). A
+// room is plain memory: a Durable Object keeps one for every connection it
+// takes (see the CgullRoom class the build writes), and without one, a
+// connection joins its isolate's room.
+
+export class Room {
+	conns = new Map();
+
+	// Ids are the lowest free number, like a BBS's nodes.
+	join(conn) {
+		let n = 1;
+		while (this.conns.has(String(n))) n++;
+		conn.id = String(n);
+		this.conns.set(conn.id, conn);
+	}
+
+	leave(conn) {
+		this.conns.delete(conn.id);
+	}
+
+	// [id, remote, since, status] for each connection, oldest first.
+	who() {
+		return [...this.conns.values()].map((c) => [c.id, c.remote, c.since, c.status]);
+	}
+
+	publish(topic, data) {
+		let n = 0;
+		for (const conn of this.conns.values()) {
+			if (!conn.topics.has(topic)) continue;
+			conn.inbox.push({ topic, data });
+			conn.wake();
+			n++;
+		}
+		return n;
+	}
+}
+
+const isolateRoom = new Room();
+
+// "203.0.113.7:51234" or "[2001:db8::1]:51234" into its address and port.
+function splitAddress(addr = "") {
+	const m = /^\[(.*)\]:(\d+)$/.exec(addr) ?? /^([^:]*):(\d+)$/.exec(addr);
+	return m ? [m[1], m[2]] : [addr, ""];
+}
+
+class Connection {
+	chunks = [];
+	ended = false;
+	inbox = [];
+	topics = new Set();
+	status = "";
+	since = Math.floor(Date.now() / 1000);
+	#waiting = null;
+	#writer;
+	#logLine = "";
+
+	constructor(socket, remote, local) {
+		this.remote = remote;
+		this.local = local;
+		this.#writer = socket.writable.getWriter();
+		this.#pump(socket.readable.getReader());
+	}
+
+	async #pump(reader) {
+		try {
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				if (value.length) this.chunks.push(value);
+				this.wake();
+			}
+		} catch {}
+		this.ended = true;
+		this.wake();
+	}
+
+	wake() {
+		const resolve = this.#waiting;
+		this.#waiting = null;
+		resolve?.();
+	}
+
+	// Resolves at the next input, message or end, or after ms (if not -1).
+	#sleep(ms) {
+		return new Promise((resolve) => {
+			const timer = ms >= 0 ? setTimeout(() => this.wake(), ms) : null;
+			this.#waiting = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+		});
+	}
+
+	async input() {
+		while (!this.chunks.length && !this.ended) await this.#sleep(-1);
+	}
+
+	mask() {
+		return (this.chunks.length || this.ended ? 1 : 0) | (this.inbox.length ? 2 : 0) | (this.ended ? 4 : 0);
+	}
+
+	async wait(ms) {
+		const until = Date.now() + ms;
+		for (;;) {
+			const mask = this.mask();
+			if (mask) return mask;
+			const left = ms < 0 ? -1 : until - Date.now();
+			if (ms >= 0 && left <= 0) return 0;
+			await this.#sleep(left);
+		}
+	}
+
+	send(chunk) {
+		this.#writer.write(chunk).catch(() => {});
+	}
+
+	// stderr, as whole lines to the log.
+	log(chunk) {
+		const lines = (this.#logLine + decoder.decode(chunk)).split("\n");
+		this.#logLine = lines.pop();
+		for (const line of lines) console.log(line);
+	}
+
+	async close() {
+		if (this.#logLine) console.log(this.#logLine);
+		await this.#writer.close().catch(() => {});
+	}
+}
+
+async function connectionOp(conn, op, args, text) {
+	const room = conn.room;
+	switch (op) {
+		case "conn.wait":
+			return { data: encoder.encode(String(await conn.wait(Number(text(2))))) };
+		case "room.publish":
+			return { data: encoder.encode(String(room.publish(text(2), args[3].slice()))) };
+		case "room.subscribe":
+			conn.topics.add(text(2));
+			return {};
+		case "room.unsubscribe":
+			conn.topics.delete(text(2));
+			return {};
+		case "room.message": {
+			const m = conn.inbox.shift();
+			if (!m) return { state: 1 };
+			return { data: concat([lengthPrefixed(encoder.encode(m.topic)), lengthPrefixed(m.data)]) };
+		}
+		case "room.status":
+			conn.status = text(2);
+			return {};
+		case "room.who":
+			return { data: encodeRows(WHO_COLUMNS, room.who(), 0, 0) };
+		default:
+			throw new Error(`unknown operation ${op}`);
+	}
+}
+
+const WHO_COLUMNS = ["id", "remote", "since", "status"];
+
+// A request (not a connection) can look into the room and publish to it,
+// if there's a CGULL_ROOM Durable Object to ask; the rest is only for
+// connections.
+async function requestRoomOp(bindings, op, args, text) {
+	const ns = bindings?.CGULL_ROOM;
+	if (op === "room.who" || op === "room.publish") {
+		if (!ns) throw new Error(`${op} needs a CGULL_ROOM Durable Object for requests to reach the room`);
+		const room = ns.getByName("room");
+		if (op === "room.who") return { data: encodeRows(WHO_COLUMNS, await room.who(), 0, 0) };
+		return { data: encoder.encode(String(await room.publish(text(2), args[3].slice()))) };
+	}
+	throw new Error(`${op} is only for connections`);
+}
+
+function lengthPrefixed(bytes) {
+	const out = new Uint8Array(4 + bytes.length);
+	new DataView(out.buffer).setUint32(0, bytes.length, true);
+	out.set(bytes, 4);
+	return out;
+}
+
+// Runs the program for one connection, until it returns or traps. room is
+// the Room it joins; remote and local override the socket's own addresses
+// (a Durable Object only knows the address it was asked to connect to).
+export async function runConnection(module, socket, workerEnv = {}, { room = isolateRoom, remote, local } = {}) {
+	const opened = await socket.opened;
+	const conn = new Connection(socket, remote ?? opened.remoteAddress ?? "", local ?? opened.localAddress ?? "");
+	conn.room = room;
+	room.join(conn);
+	const [remoteIp, remotePort] = splitAddress(conn.remote);
+	const [localIp, localPort] = splitAddress(conn.local);
+	const env = {
+		...stringVars(workerEnv),
+		PROTO: "TCP",
+		TCPREMOTEIP: remoteIp,
+		TCPREMOTEPORT: remotePort,
+		TCPLOCALIP: localIp,
+		TCPLOCALPORT: localPort,
+		CGULL_CONN_ID: conn.id,
+	};
+	const ctx = {
+		environ: Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`)),
+		out: { 1: [], 2: [] },
+		stdin: new Uint8Array(),
+		stdinPos: 0,
+		fetched: [],
+		results: [],
+		bindings: workerEnv,
+		conn,
+	};
+	try {
+		const { code } = await runOn(makeSlot(module, moduleInfo(module), { connection: true }), ctx);
+		if (code !== 0) console.error(`cgull: the program exited with status ${code}`);
+	} catch (e) {
+		console.error(`cgull: the program crashed: ${e}`);
+	} finally {
+		room.leave(conn);
+		await conn.close();
+		await socket.close().catch(() => {});
+	}
 }
 
 const R2_COLUMNS = ["key", "size", "uploaded", "etag", "content_type"];

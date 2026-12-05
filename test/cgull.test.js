@@ -548,3 +548,227 @@ test("an unchanged rebuild leaves build/ alone (cf dev restarts on every write)"
 	assert.deepEqual(files.map((f) => fs.statSync(f).mtimeMs), before);
 	assert.deepEqual(fs.readdirSync(path.join(fixture, "build")).filter((f) => f.endsWith(".tmp")), []);
 });
+
+// --- Connections -------------------------------------------------------------
+
+// A socket like the one a Worker's connect handler gets, with the other end
+// in the test's hands: send() writes to the program, and read(pattern)
+// waits for the program's output to match.
+function fakeSocket(remoteAddress = "203.0.113.7:51234") {
+	let push, end;
+	let out = "";
+	let waiter = null;
+	const decoder = new TextDecoder();
+	const closed = Promise.withResolvers();
+	const socket = {
+		opened: Promise.resolve({ remoteAddress, localAddress: "192.0.2.1:23" }),
+		readable: new ReadableStream({
+			start(c) {
+				push = (s) => c.enqueue(typeof s === "string" ? new TextEncoder().encode(s) : s);
+				end = () => c.close();
+			},
+		}),
+		writable: new WritableStream({
+			write(chunk) {
+				out += decoder.decode(chunk);
+				waiter?.();
+			},
+			close() {
+				closed.resolve();
+			},
+		}),
+		close: async () => closed.resolve(),
+	};
+	return {
+		socket,
+		send: (s) => push(s),
+		end: () => end(),
+		closed: closed.promise,
+		output: () => out,
+		// Resolves with the output once it matches, and takes it.
+		async read(pattern, ms = 2000) {
+			const until = Date.now() + ms;
+			for (;;) {
+				const m = out.match(pattern);
+				if (m) {
+					out = out.slice(m.index + m[0].length);
+					return m;
+				}
+				if (Date.now() > until) throw new Error(`no ${pattern} in ${JSON.stringify(out)}`);
+				await new Promise((r) => {
+					waiter = r;
+					setTimeout(r, 20);
+				});
+			}
+		},
+	};
+}
+
+describe("connections (wasm)", () => {
+	let Room, runConnection;
+	before(async () => ({ Room, runConnection } = await import("../runtime/shim.js")));
+
+	const open = (room, addr) => {
+		const s = fakeSocket(addr);
+		s.done = runConnection(wasm, s.socket, { GREETING: "hi" }, { room });
+		return s;
+	};
+
+	test("echo, lines, getc, and the end", async () => {
+		const s = open(new Room());
+		await s.read(/hello 203\.0\.113\.7:51234 id=1\r\n/);
+		s.send("echo one\r\necho tw");
+		await s.read(/^one\r\n/);
+		s.send("o\n");
+		await s.read(/^two\r\n/);
+		s.send("getc\r\nAB");
+		await s.read(/got 65 66\r\n/);
+		s.send("\r\nquit\r\n");
+		await s.read(/bye\r\n/);
+		await s.done;
+		await s.closed;
+	});
+
+	test("the other side hanging up ends the handler", async () => {
+		const s = open(new Room());
+		await s.read(/hello/);
+		s.send("echo x\r\n");
+		await s.read(/x\r\n/);
+		s.end();
+		await s.done;
+	});
+
+	test("IPv6 addresses", async () => {
+		const s = open(new Room(), "[2001:db8::1]:4000");
+		await s.read(/hello \[2001:db8::1\]:4000 id=1/);
+		s.send("quit\r\n");
+		await s.done;
+	});
+
+	test("who, status, and ids reused like nodes", async () => {
+		const room = new Room();
+		const a = open(room);
+		await a.read(/id=1/);
+		const b = open(room);
+		await b.read(/id=2/);
+		a.send("status alice\r\nwho\r\n");
+		await a.read(/1:alice 2: \r\n/);
+		a.send("quit\r\n");
+		await a.done;
+		const c = open(room);
+		await c.read(/id=1/);
+		c.send("who\r\n");
+		await c.read(/2: 1: \r\n/);
+		b.send("quit\r\n");
+		c.send("quit\r\n");
+		await Promise.all([b.done, c.done]);
+		assert.equal(room.conns.size, 0);
+	});
+
+	test("publish, subscribe and waiting", async () => {
+		const room = new Room();
+		const a = open(room);
+		const b = open(room);
+		await a.read(/hello/);
+		await b.read(/hello/);
+		b.send("sub chat\r\n");
+		a.send("pub chat nobody here\r\n");
+		// b's subscription may not be in yet; ask again until it is.
+		await a.read(/sent [01]\r\n/);
+		b.send("wait 0\r\n");
+		await b.read(/woke [02]\r\n/);
+		b.send("wait 2000\r\n");
+		await new Promise((r) => setTimeout(r, 50));
+		a.send("pub chat hello there\r\n");
+		await a.read(/sent 1\r\n/);
+		await b.read(/woke 2\r\n(msg chat nobody here\r\n)?msg chat hello there\r\n/);
+		// Input wakes a wait too, and a timeout gives 0.
+		b.send("wait 100\r\n");
+		await b.read(/woke 0\r\n/);
+		b.send("unsub chat\r\n");
+		a.send("pub chat gone\r\n");
+		await a.read(/sent 0\r\n/);
+		a.send("quit\r\n");
+		b.send("quit\r\n");
+		await Promise.all([a.done, b.done]);
+	});
+
+	test("a wait ends when the other side hangs up", async () => {
+		const s = open(new Room());
+		await s.read(/hello/);
+		s.send("wait -1\r\n");
+		await new Promise((r) => setTimeout(r, 50));
+		s.end();
+		await s.done;
+	});
+
+	test("a crash closes the connection and leaves the room", async () => {
+		const room = new Room();
+		const s = open(room);
+		await s.read(/hello/);
+		const errors = [];
+		const orig = console.error;
+		console.error = (m) => errors.push(String(m));
+		try {
+			s.send("crash\r\n");
+			await s.done;
+		} finally {
+			console.error = orig;
+		}
+		assert.match(errors.join("\n"), /crashed/);
+		assert.equal(room.conns.size, 0);
+	});
+
+	test("stderr goes to the log a line at a time", async () => {
+		const s = open(new Room());
+		await s.read(/hello/);
+		const lines = [];
+		const orig = console.log;
+		console.log = (m) => lines.push(String(m));
+		try {
+			s.send("log\r\nquit\r\n");
+			await s.done;
+		} finally {
+			console.log = orig;
+		}
+		assert.deepEqual(lines, ["a line for the log"]);
+	});
+
+	test("requests reach the room through CGULL_ROOM", async () => {
+		const room = new Room();
+		const a = open(room);
+		await a.read(/hello/);
+		a.send("status alice\r\nsub news\r\necho ok\r\n");
+		await a.read(/ok\r\n/);
+		const CGULL_ROOM = { getByName: () => ({ who: async () => room.who(), publish: async (t, d) => room.publish(t, d) }) };
+		const res = await runCgi(wasm, new Request("https://example.com/room?say=extra"), { CGULL_ROOM });
+		assert.equal(await res.text(), "who=1 first=alice sent=1");
+		a.send("wait 0\r\n");
+		await a.read(/msg news extra\r\n/);
+		const lonely = await runCgi(wasm, new Request("https://example.com/room"), {});
+		assert.equal(lonely.status, 500);
+		assert.match(await lonely.text(), /CGULL_ROOM/);
+		a.send("quit\r\n");
+		await a.done;
+	});
+});
+
+describe("connections (native, as under tcpserver)", () => {
+	const run = (input) =>
+		spawnSync(path.join(fixture, "build", "app"), [], {
+			input,
+			env: { PROTO: "TCP", TCPREMOTEIP: "2001:db8::2", TCPREMOTEPORT: "99", TCPLOCALIP: "192.0.2.1", TCPLOCALPORT: "23" },
+			encoding: "utf8",
+		});
+
+	test("echo and the end of input", () => {
+		const r = run("echo one\r\ngetc\r\nAB\r\n");
+		assert.equal(r.status, 0);
+		assert.match(r.stdout, /^hello \[2001:db8::2\]:99 id=\d+\r\none\r\ngot 65 66\r\n$/);
+	});
+
+	test("rooms fail, saying why", () => {
+		const r = run("who\r\nquit\r\n");
+		assert.match(r.stdout, /error bindings need the WebAssembly build.*\r\n\r\nbye\r\n$/);
+	});
+});

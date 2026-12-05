@@ -1,7 +1,8 @@
 // The cgull runtime: CGI in, router, CGI out. See cgull.h.
 //
-// Nothing is freed. A program handles one request and exits, and on
-// Workers the whole instance is thrown away afterwards.
+// Little is freed. A program handles one request and exits, and on
+// Workers the whole instance is thrown away afterwards. (A connection
+// lives longer; see "Connections".)
 
 // For getentropy, which strict C17 hides. (cgull's build defines it too.)
 #ifndef _DEFAULT_SOURCE
@@ -19,6 +20,9 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#ifndef __wasm__
+#include <poll.h>
+#endif
 #ifdef __APPLE__
 #include <sys/random.h>
 #endif
@@ -1414,6 +1418,198 @@ bool cg_password_verify(const char *password, const char *stored) {
 	return cg_timingsafe_equal(got, want, want_len);
 }
 
+// --- Connections -----------------------------------------------------------
+//
+// The connection is stdin and stdout, as under inetd. Input comes through a
+// buffer of our own, so cg_conn_wait knows when some is already here, and
+// output goes through another, written to stdout whenever the program reads
+// or waits. On Workers, reading stdin suspends the program until data comes
+// (see "Connections" in shim.js). Where it comes from is in the variables
+// tcpserver sets (PROTO=TCP, TCPREMOTEIP and so on), which the shim sets
+// too. Waiting and the room's operations go through cgull.call, like
+// bindings, as "conn.*" and "room.*" operations with no binding name.
+
+struct cg_conn {
+	const char *remote, *local, *id;
+	unsigned char in[4096];
+	size_t in_pos, in_len;
+	bool closed;
+	strbuf out;
+};
+
+static cg_conn_handler conn_handler;
+
+void cg_on_connect(cg_conn_handler handler) { conn_handler = handler; }
+
+const char *cg_conn_remote(cg_conn *c) { return c->remote; }
+const char *cg_conn_local(cg_conn *c) { return c->local; }
+const char *cg_conn_id(cg_conn *c) { return c->id; }
+
+static const char *address(const char *ip_var, const char *port_var) {
+	const char *ip = getenv(ip_var), *port = getenv(port_var);
+	if (!ip || !*ip) return "";
+	if (!port || !*port) return ip;
+	return strchr(ip, ':') ? cg_sprintf("[%s]:%s", ip, port) : cg_sprintf("%s:%s", ip, port);
+}
+
+void cg_conn_flush(cg_conn *c) {
+	size_t done = 0;
+	while (done < c->out.len) {
+		ssize_t n = write(1, c->out.s + done, c->out.len - done);
+		if (n <= 0) break;  // gone; nothing to do but drop it
+		done += (size_t)n;
+	}
+	c->out.len = 0;
+}
+
+void cg_conn_write(cg_conn *c, const void *data, size_t len) {
+	sb_add(&c->out, data, len);
+	if (c->out.len >= 16384) cg_conn_flush(c);
+}
+
+void cg_conn_puts(cg_conn *c, const char *s) { cg_conn_write(c, s, strlen(s)); }
+
+void cg_conn_vprintf(cg_conn *c, const char *fmt, va_list ap) {
+	va_list ap2;
+	va_copy(ap2, ap);
+	int n = vsnprintf(NULL, 0, fmt, ap2);
+	va_end(ap2);
+	if (n < 0) return;
+	char stack[512];
+	char *buf = (size_t)n < sizeof stack ? stack : xrealloc(NULL, (size_t)n + 1);
+	vsnprintf(buf, (size_t)n + 1, fmt, ap);
+	cg_conn_write(c, buf, (size_t)n);
+	if (buf != stack) free(buf);
+}
+
+void cg_conn_printf(cg_conn *c, const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	cg_conn_vprintf(c, fmt, ap);
+	va_end(ap);
+}
+
+// Waits for input, if there's none buffered. Returns false at the end.
+static bool conn_fill(cg_conn *c) {
+	if (c->in_pos < c->in_len) return true;
+	if (c->closed) return false;
+	cg_conn_flush(c);
+	ssize_t n;
+	do n = read(0, c->in, sizeof c->in);
+	while (n < 0 && errno == EINTR);
+	if (n <= 0) {
+		c->closed = true;
+		return false;
+	}
+	c->in_pos = 0;
+	c->in_len = (size_t)n;
+	return true;
+}
+
+long cg_conn_read(cg_conn *c, void *buf, size_t len) {
+	if (!len || !conn_fill(c)) return 0;
+	size_t n = c->in_len - c->in_pos;
+	if (n > len) n = len;
+	memcpy(buf, c->in + c->in_pos, n);
+	c->in_pos += n;
+	return (long)n;
+}
+
+int cg_conn_getc(cg_conn *c) {
+	return conn_fill(c) ? c->in[c->in_pos++] : -1;
+}
+
+long cg_conn_readline(cg_conn *c, char *buf, size_t cap) {
+	size_t n = 0;
+	int ch;
+	bool any = false;
+	while ((ch = cg_conn_getc(c)) >= 0) {
+		any = true;
+		if (ch == '\n') break;
+		if (n + 1 < cap) buf[n++] = (char)ch;
+	}
+	if (!any) return -1;
+	if (n && buf[n - 1] == '\r') n--;
+	if (cap) buf[n] = 0;
+	return (long)n;
+}
+
+int cg_conn_wait(cg_conn *c, int timeout_ms) {
+	if (c->in_pos < c->in_len) return CG_INPUT;
+	if (c->closed) return CG_CLOSED;
+	cg_conn_flush(c);
+#ifdef __wasm__
+	strbuf a = op_start("conn.wait", "");
+	arg_str(&a, cg_sprintf("%d", timeout_ms));
+	char *data;
+	if (call(&a, &data, NULL) != CALL_DONE) return CG_CLOSED;
+	int mask = atoi(data);
+#else
+	struct pollfd p = {.fd = 0, .events = POLLIN};
+	int r = poll(&p, 1, timeout_ms);
+	int mask = r > 0 ? CG_INPUT : 0;
+	if (r > 0 && (p.revents & (POLLHUP | POLLERR))) mask |= CG_CLOSED;
+#endif
+	if (mask & CG_CLOSED && !(mask & CG_INPUT)) c->closed = true;
+	return mask;
+}
+
+// Rooms.
+
+int cg_publish(const char *topic, const char *msg) {
+	strbuf a = op_start("room.publish", "");
+	arg_str(&a, topic);
+	arg_str(&a, msg);
+	char *data;
+	return call(&a, &data, NULL) == CALL_DONE ? atoi(data) : -1;
+}
+
+static bool room_op(const char *op, const char *arg) {
+	strbuf a = op_start(op, "");
+	arg_str(&a, arg);
+	return call(&a, NULL, NULL) == CALL_DONE;
+}
+
+bool cg_subscribe(const char *topic) { return room_op("room.subscribe", topic); }
+bool cg_unsubscribe(const char *topic) { return room_op("room.unsubscribe", topic); }
+bool cg_set_status(const char *status) { return room_op("room.status", status); }
+
+// A message comes as two strings, as in cgull.call's arguments: the topic,
+// then the message.
+const char *cg_message(const char **topic) {
+	if (topic) *topic = NULL;
+	strbuf a = op_start("room.message", "");
+	char *data;
+	size_t len;
+	if (call(&a, &data, &len) != CALL_DONE) return NULL;
+	reader r = {data, data + len, false};
+	char *t = read_str(&r, NULL);
+	char *msg = read_str(&r, NULL);
+	if (r.bad) return NULL;
+	if (topic) *topic = t;
+	return msg;
+}
+
+cg_rows *cg_who(void) {
+	strbuf a = op_start("room.who", "");
+	return call_rows(&a);
+}
+
+static int run_connection(void) {
+	static cg_conn conn;
+	conn.remote = address("TCPREMOTEIP", "TCPREMOTEPORT");
+	conn.local = address("TCPLOCALIP", "TCPLOCALPORT");
+	const char *id = getenv("CGULL_CONN_ID");
+#ifdef __wasm__
+	conn.id = id ? id : "1";
+#else
+	conn.id = id ? id : cg_sprintf("%ld", (long)getpid());
+#endif
+	if (conn_handler) conn_handler(&conn);
+	cg_conn_flush(&conn);
+	return 0;
+}
+
 // --- Memory ----------------------------------------------------------------
 
 #ifdef __wasm__
@@ -1511,6 +1707,9 @@ static void write_response(cg_req *req, cg_res *res) {
 }
 
 int cg_run(void) {
+	const char *proto = getenv("PROTO");
+	if (proto && strcmp(proto, "TCP") == 0) return run_connection();
+
 	static cg_req req;
 	static cg_res res = {.status = 200};
 	read_request(&req);

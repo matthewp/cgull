@@ -312,4 +312,102 @@ char *cg_password_hash(const char *password);
 // Whether password matches a hash from cg_password_hash.
 bool cg_password_verify(const char *password, const char *stored);
 
+// --- Connections -----------------------------------------------------------
+//
+// A Worker can also take raw TCP connections: from Spectrum in production,
+// or from the connect trigger in cloudflare.config.ts under `cf dev`. A
+// cgull program answers them with a connection handler, registered with
+// its routes:
+//
+//     static void echo(cg_conn *c) {
+//         char line[256];
+//         cg_conn_puts(c, "Say something.\r\n");
+//         while (cg_conn_readline(c, line, sizeof line) >= 0)
+//             cg_conn_printf(c, "You said: %s\r\n", line);
+//     }
+//
+//     int main(void) {
+//         cg_on_connect(echo);
+//         return cg_run();
+//     }
+//
+// The handler runs for as long as the connection is open, in an instance
+// of the program of its own, and the connection closes when it returns.
+// Waiting for input costs no CPU time. As with inetd, the connection is
+// the program's stdin and stdout; in a native build, run it under
+// tcpserver (which sets PROTO=TCP) and the handler gets the connection.
+//
+// Output is buffered, and sent whenever the handler reads or waits, and
+// when it returns; cg_conn_flush sends it sooner.
+//
+// A connection lives far longer than a request, so memory matters: the
+// strings cg_* functions return come from malloc, and a handler that
+// loops for hours should free() the ones it's done with.
+
+typedef struct cg_conn cg_conn;
+typedef void (*cg_conn_handler)(cg_conn *c);
+
+// Handles connections with handler. cg_run calls it when the program was
+// started for a connection rather than a request.
+void cg_on_connect(cg_conn_handler handler);
+
+// Where the connection comes from and goes to, as "address:port" (IPv6
+// addresses in brackets).
+const char *cg_conn_remote(cg_conn *c);
+const char *cg_conn_local(cg_conn *c);
+// An id for the connection, unique among those open at once.
+const char *cg_conn_id(cg_conn *c);
+
+// Reads up to len bytes, waiting for at least one. Returns how many, or
+// 0 once the other side has closed the connection.
+long cg_conn_read(cg_conn *c, void *buf, size_t len);
+// One byte (0 to 255), or -1 once the connection is closed.
+int cg_conn_getc(cg_conn *c);
+// A line, without its "\n" or "\r\n", into buf (NUL-terminated; longer
+// lines are cut short, the rest discarded). Returns its length, or -1
+// once the connection is closed.
+long cg_conn_readline(cg_conn *c, char *buf, size_t cap);
+
+void cg_conn_write(cg_conn *c, const void *data, size_t len);
+void cg_conn_puts(cg_conn *c, const char *s);
+void cg_conn_printf(cg_conn *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void cg_conn_vprintf(cg_conn *c, const char *fmt, va_list ap);
+void cg_conn_flush(cg_conn *c);
+
+// Waits until there is input, a message (see below), or the connection
+// closes, or timeout_ms passes (-1 for no limit). Returns which, as a mask
+// of these, 0 for a timeout.
+enum {
+	CG_INPUT = 1,    // cg_conn_read won't wait
+	CG_MESSAGE = 2,  // cg_message has one
+	CG_CLOSED = 4,   // the other side closed it
+};
+int cg_conn_wait(cg_conn *c, int timeout_ms);
+
+// --- Rooms -----------------------------------------------------------------
+//
+// Connections in the same room can see each other and send each other
+// messages. With a Durable Object named CGULL_ROOM in cloudflare.config.ts,
+// every connection goes to one instance of it, so all of them share a
+// room; without, the room holds only the connections that happen to share
+// an isolate. A request handler can use cg_who and cg_publish too, to show
+// who's connected or to tell them something, but only with CGULL_ROOM.
+// None of this works in a native build.
+
+// Messages are published on a topic, to every connection subscribed to it,
+// the sender included if it's subscribed. Returns how many got it, or -1.
+int cg_publish(const char *topic, const char *msg);
+bool cg_subscribe(const char *topic);
+bool cg_unsubscribe(const char *topic);
+// The oldest message not yet taken, or NULL if there are none; *topic (if
+// not NULL) gets its topic. Doesn't wait: see cg_conn_wait.
+const char *cg_message(const char **topic);
+
+// What this connection wants others to see of it in cg_who: a name, what
+// it's doing. Up to the program.
+bool cg_set_status(const char *status);
+// The room's connections, oldest first, as rows with columns "id",
+// "remote", "since" (Unix seconds) and "status".
+cg_rows *cg_who(void);
+
 #endif
