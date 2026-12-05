@@ -70,7 +70,7 @@ The shim provides only those a CGI program uses:</p>
 <table>
 <tr><th>WASI call</th><th>What the shim does</th></tr>
 <tr><td><code>environ_get</code>, <code>environ_sizes_get</code></td><td>Give the program the variables above</td></tr>
-<tr><td><code>fd_read</code></td><td>Reads the request body, on file descriptor 0</td></tr>
+<tr><td><code>fd_read</code></td><td>Reads the request body, on file descriptor 0; for a connection, waits for input, suspending the program (Chapter 10)</td></tr>
 <tr><td><code>fd_write</code></td><td>Collects standard output (the response) and standard error (the logs)</td></tr>
 <tr><td><code>fd_fdstat_get</code></td><td>Says descriptors 0 to 2 are character devices</td></tr>
 <tr><td><code>clock_time_get</code></td><td>Gives <code>Date.now()</code></td></tr>

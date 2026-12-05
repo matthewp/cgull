@@ -27,7 +27,7 @@ const { handle } = await import("./js/worker.js");
 const wasm = new WebAssembly.Module(fs.readFileSync(new URL("../docs/build/app.wasm", import.meta.url)));
 
 const pages = ["/", "/tutorial", "/cli", "/routing", "/requests", "/responses", "/memory",
-	"/environment", "/bindings", "/json", "/internals", "/reference", "/performance", "/index", "/start.md", "/search?q=cookie",
+	"/environment", "/bindings", "/json", "/connections", "/internals", "/reference", "/performance", "/index", "/start.md", "/search?q=cookie",
 	"/search?q=cg_form", "/search?q=", "/search?q=%3Cnope%3E", "/chapter-13", "/a/b", "/routing/"];
 
 const c = (p, init) => runCgi(wasm, new Request("https://cgull.org" + p, init));

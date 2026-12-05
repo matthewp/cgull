@@ -200,7 +200,7 @@ const ref_entry reference[] = {
 	 "declared with <code>bindings.text</code> or <code>bindings.secret</code> "
 	 "in <code>cloudflare.config.ts</code> (Section 7.1). Bindings such as KV "
 	 "namespaces are not strings and are not visible. The CGI variables of "
-	 "Section 10.2 are here too."},
+	 "Section 11.2 are here too."},
 	{"cg_log", "The Environment", "void cg_log(const char *fmt, ...);",
 	 "Writes a formatted line, with a newline added, to standard error, "
 	 "which goes to the Worker's logs: the terminal running <code>cf "

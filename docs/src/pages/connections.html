@@ -1,0 +1,233 @@
+<p>A Worker can take raw TCP connections as well as HTTP requests: a
+telnet BBS, a line protocol, a game server, anything that talks in bytes
+over a socket. A cgull program answers them with a connection handler,
+which runs for as long as the connection stays open. This chapter shows
+how to write one, how connections find each other, and how to put one on
+the Internet.</p>
+
+<h2>A Connection Handler</h2>
+
+<p>Here is a whole program that answers connections, repeating back each
+line it is sent:</p>
+
+<pre>#include <cgull.h>
+
+static void echo(cg_conn *c) {
+	char line[256];
+	cg_conn_puts(c, "Say something.\r\n");
+	while (cg_conn_readline(c, line, sizeof line) >= 0)
+		cg_conn_printf(c, "You said: %s\r\n", line);
+}
+
+int main(void) {
+	cg_on_connect(echo);
+	return cg_run();
+}</pre>
+
+<p><code>cg_on_connect</code> names the handler, beside any routes;
+<code>cg_run</code> calls it when the program was started for a
+connection rather than a request. The handler gets the connection, a
+<code>cg_conn</code>, and the connection closes when the handler returns,
+or when the other side hangs up, which <code>cg_conn_readline</code>
+reports by returning <code>-1</code>. Lines on the network end in
+<code>\r\n</code>, so that is what the program writes.</p>
+
+<p>A connection runs the way a program ran under inetd, the Unix daemon
+that started a program for each connection to a port: the connection is
+the program's standard input and output, and the environment says where
+it comes from. Each connection gets an instance of the program of its
+own, so its globals are its own, kept for as long as the connection
+lasts. While the handler waits for input it is suspended, as for
+<code>cg_fetch</code>, so a connection that sits idle for an hour costs no
+CPU time.</p>
+
+<p>Because the arrangement is inetd's, a native build of the program
+answers connections too, under tcpserver, which sets the same
+environment variables (<code>PROTO=TCP</code>, <code>TCPREMOTEIP</code> and
+the rest):</p>
+
+<pre>$ npx cgull build --native
+$ tcpserver 0 2323 ./build/app</pre>
+
+<h2>Reading and Writing</h2>
+
+<p>There are three ways to read. <code>cg_conn_read</code> takes whatever
+has arrived, up to a size, waiting for at least a byte;
+<code>cg_conn_getc</code> takes one byte; and <code>cg_conn_readline</code>
+takes a line, without its ending, into a buffer of yours. All three tell
+you when the connection has closed: <code>0</code> from
+<code>cg_conn_read</code>, <code>-1</code> from the others.</p>
+
+<p>Writing is <code>cg_conn_write</code> for bytes, <code>cg_conn_puts</code>
+for a string, and <code>cg_conn_printf</code>. Output is kept in a buffer
+and sent when the handler next reads or waits, so a screen built from
+many small writes goes out in one piece; <code>cg_conn_flush</code> sends
+it sooner. <code>cg_conn_remote</code> says where the connection comes
+from, as <code>203.0.113.7:51234</code>, and <code>cg_conn_local</code>
+where it arrived.</p>
+
+<p>A telnet client sends more than what is typed. It opens by negotiating
+options, with bytes beginning with 255 (IAC, "interpret as command"),
+and it may send the window's size, and a carriage return followed by a
+NUL. A program for telnet users has to recognize these and take them out;
+one that only expects <code>nc</code> can ignore them.</p>
+
+<h2>Waiting on More Than One Thing</h2>
+
+<p>Reading waits for input and nothing else. A program that also has
+other things to watch, messages from other connections or a timeout,
+waits with <code>cg_conn_wait</code>, which returns when any of them
+happens, as a mask of what did:</p>
+
+<pre>for (;;) {
+	int ready = cg_conn_wait(c, 5 * 60 * 1000);
+	if (ready == 0) {
+		cg_conn_puts(c, "Idle for five minutes. Goodbye.\r\n");
+		return;
+	}
+	if (ready & CG_CLOSED) return;
+	if (ready & CG_MESSAGE) show_messages(c);
+	if (ready & CG_INPUT) handle_input(c);
+}</pre>
+
+<p><code>CG_INPUT</code> means a read won't wait; <code>CG_MESSAGE</code>
+that <code>cg_message</code> has one; <code>CG_CLOSED</code> that the other
+side has gone. A timeout of <code>-1</code> waits for as long as it
+takes.</p>
+
+<h2>Rooms</h2>
+
+<p>Connections in the same room can see one another and send each other
+messages. Messages go out on a topic, to every connection that has
+subscribed to it, the sender included if it has:</p>
+
+<pre>cg_subscribe("chat");
+cg_publish("chat", cg_sprintf("<%s> %s", name, line));
+
+const char *topic, *msg;
+while ((msg = cg_message(&topic)))
+	cg_conn_printf(c, "%s\r\n", msg);</pre>
+
+<p><code>cg_publish</code> returns how many connections the message
+reached. Messages wait, in order, until <code>cg_message</code> takes
+them, and <code>cg_conn_wait</code> wakes when one comes. Each connection
+can also set a status, a line of its own choosing such as a name and what
+it is doing, and <code>cg_who</code> lists the room's connections, as rows
+with columns <code>id</code>, <code>remote</code>, <code>since</code> and
+<code>status</code>. A connection's id is the lowest number not taken by
+another, as a BBS numbers its nodes.</p>
+
+<p>A room is plain memory in the Worker, so only connections that share
+an isolate share a room, and Cloudflare spreads connections over many.
+To put every connection in one room, add a Durable Object for it, which
+cgull's build provides as the class <code>CgullRoom</code>. Declare it,
+and bind it as <code>CGULL_ROOM</code>:</p>
+
+<pre>export default defineConfig({
+	worker: {
+		name: "bbs",
+		entrypoint: "./build/worker.js",
+		exports: {
+			CgullRoom: exports.durableObject({ storage: "sqlite" }),
+		},
+		env: {
+			CGULL_ROOM: bindings.durableObject({
+				worker: "bbs",
+				exportName: "CgullRoom",
+			}),
+		},
+	},
+});</pre>
+
+<p>(<code>exports</code> and <code>bindings</code> come from
+<code>cf/config</code>.) With that, the Worker passes every connection to
+the one instance of the Durable Object, and the program runs there. A
+request handler can then reach the room too, through the same binding:
+<code>cg_who</code> to show who is connected on a web page, and
+<code>cg_publish</code> to tell them something. One Durable Object runs
+on one thread, which is plenty for a BBS, but it does put a ceiling on
+how many busy connections one room can hold.</p>
+
+<h2>Memory in a Long Session</h2>
+
+<p>A request's memory goes when the request ends, so a request handler
+never frees anything. A connection may last for hours, and a handler that
+loops would grow all the while if nothing were given back. The answer is
+a mark: <code>cg_mark</code> notes how far the library has allocated, and
+<code>cg_release</code> frees everything <code>cg_</code> functions have
+returned since. Take a mark before the loop and release it each time
+round:</p>
+
+<pre>size_t mark = cg_mark();
+for (;;) {
+	cg_release(mark);
+	cg_rows *posts = db_posts(board);
+	... show them, and read a choice ...
+}</pre>
+
+<p>Whatever the last time round made, its strings, rows and JSON, is gone
+at the top of the next, and memory stays level however long the caller
+stays. Anything that must outlive the loop has to be copied into memory
+of your own, before the release; your own <code>malloc</code>s are never
+touched. Marks nest, so a loop inside a loop can have its own.</p>
+
+<h2>Trying It Locally</h2>
+
+<p>Under <code>cf dev</code>, a connect trigger in
+<code>cloudflare.config.ts</code> opens a port for the Worker:</p>
+
+<pre>import { defineConfig, triggers } from "cf/config";
+
+export default defineConfig({
+	worker: {
+		name: "echo",
+		entrypoint: "./build/worker.js",
+		triggers: [
+			triggers.connect({ protocol: "tcp", port: 2323 }),
+		],
+	},
+});</pre>
+
+<pre>$ npm run dev
+$ telnet localhost 2323</pre>
+
+<p>The port listens on <code>127.0.0.1</code>; add
+<code>address: "0.0.0.0"</code> to reach it from other machines on your
+network. The trigger only matters locally.</p>
+
+<h2>Going Live</h2>
+
+<p>On the Internet, connections reach a Worker through Spectrum,
+Cloudflare's proxy for traffic that isn't HTTP. Spectrum applications
+with a Worker behind them are in public beta, and they need a zone on
+the Pro or Business plan. Deploy the Worker, then in the dashboard, under
+the zone's Spectrum settings, add an application of type
+<b>Workers (tcp)</b>, with a subdomain, the port to listen on, and the
+Worker. The same can be done with <code>cf</code>:</p>
+
+<pre>$ npx cf spectrum apps create --zone example.com --body '{
+    "dns": { "type": "CNAME", "name": "bbs.example.com" },
+    "protocol": "tcp/23",
+    "traffic_type": "worker",
+    "origin_worker_id": "<i>the Worker's tag</i>"
+  }'</pre>
+
+<p>Each application listens on one port, and a zone below Enterprise can
+have one. <code>cg_conn_remote</code> gives the caller's real address,
+which Spectrum passes on. Two things to plan for: the time a program
+spends computing counts against the Worker's CPU limit, though waiting
+doesn't; and Cloudflare may restart a Worker to update it, giving open
+connections some minutes to finish, so a long session should be ready to
+be cut off, and the caller to call back. See Cloudflare's guide to <a
+href="https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/"
+target=_blank>routing TCP traffic to a Worker</a> for the details.</p>
+
+<p class=exercise>Write a server for the daytime protocol: when a
+connection opens, send the date and time in a line, and close it.</p>
+
+<p class=exercise>Make the echo program hang up on a caller who says
+nothing for a minute, using <code>cg_conn_wait</code>.</p>
+
+<p class=exercise>Write a chat room: each line a caller sends goes to
+everyone else, with the caller's name in front, and a web page shows who
+is connected.</p>

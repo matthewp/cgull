@@ -11,6 +11,7 @@
 import { groups as REFERENCE_GROUPS, reference as REFERENCE } from "./reference.json";
 import text_bindings from "../../docs/src/pages/bindings.html";
 import text_cli from "../../docs/src/pages/cli.html";
+import text_connections from "../../docs/src/pages/connections.html";
 import text_environment from "../../docs/src/pages/environment.html";
 import text_internals from "../../docs/src/pages/internals.html";
 import text_json from "../../docs/src/pages/json.html";
@@ -48,7 +49,8 @@ const chapters = [
 	{ slug: "environment", label: "7", title: "The Environment", html: text_environment },
 	{ slug: "bindings", label: "8", title: "Bindings", html: text_bindings },
 	{ slug: "json", label: "9", title: "JSON and Cryptography", html: text_json },
-	{ slug: "internals", label: "10", title: "How cgull Works", html: text_internals },
+	{ slug: "connections", label: "10", title: "Connections", html: text_connections },
+	{ slug: "internals", label: "11", title: "How cgull Works", html: text_internals },
 	{ slug: "reference", label: "A", title: "Reference Manual", html: null, generate: generate_reference },
 	{ slug: "performance", label: "B", title: "Performance", html: text_performance },
 	{ slug: "index", label: null, title: "Index", html: null, generate: generate_index },
