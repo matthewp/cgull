@@ -627,7 +627,15 @@ class Connection {
 		});
 	}
 
+	// Output isn't waited for as it's written (fd_write can't suspend), so
+	// a program writing faster than its caller reads would pile it up here;
+	// instead, its next read or wait holds it until the socket catches up.
+	async #drained() {
+		await this.#writer.ready.catch(() => {});
+	}
+
 	async input() {
+		await this.#drained();
 		while (!this.chunks.length && !this.ended) await this.#sleep(-1);
 	}
 
@@ -636,6 +644,7 @@ class Connection {
 	}
 
 	async wait(ms) {
+		await this.#drained();
 		const until = Date.now() + ms;
 		for (;;) {
 			const mask = this.mask();
@@ -712,6 +721,54 @@ function lengthPrefixed(bytes) {
 	new DataView(out.buffer).setUint32(0, bytes.length, true);
 	out.set(bytes, 4);
 	return out;
+}
+
+// With a CGULL_ROOM Durable Object, the Worker passes each connection on
+// to it (toRoom), and the Durable Object runs the program (inRoom). The
+// Durable Object sees only the address it was asked to connect to, so the
+// Worker first sends a line saying where the connection really comes from
+// and goes to; nothing else can reach the Durable Object to send one.
+
+const PREAMBLE = "cgull-connection ";
+
+export async function toRoom(ns, socket) {
+	const { remoteAddress = "", localAddress = "" } = await socket.opened;
+	const room = ns.getByName("room").connect(remoteAddress || "0.0.0.0:0");
+	const writer = room.writable.getWriter();
+	await writer.write(encoder.encode(PREAMBLE + JSON.stringify({ remote: remoteAddress, local: localAddress }) + "\n"));
+	writer.releaseLock();
+	socket.readable.pipeTo(room.writable).catch(() => {});
+	await room.readable.pipeTo(socket.writable).catch(() => {});
+	await Promise.allSettled([socket.close(), room.close()]);
+}
+
+export async function inRoom(module, socket, workerEnv, room) {
+	const reader = socket.readable.getReader();
+	let head = new Uint8Array();
+	let nl;
+	while ((nl = head.indexOf(10)) < 0) {
+		const { value, done } = await reader.read();
+		if (done || head.length > 4096) return socket.close();
+		head = concat([head, value]);
+	}
+	const line = decoder.decode(head.subarray(0, nl));
+	if (!line.startsWith(PREAMBLE)) return socket.close();
+	const { remote, local } = JSON.parse(line.slice(PREAMBLE.length));
+	// The rest of what came with the preamble, then the rest of the stream.
+	const rest = head.subarray(nl + 1);
+	const readable = new ReadableStream({
+		start(c) {
+			if (rest.length) c.enqueue(rest);
+		},
+		async pull(c) {
+			const { value, done } = await reader.read();
+			if (done) c.close();
+			else c.enqueue(value);
+		},
+		cancel: (why) => reader.cancel(why),
+	});
+	const hop = { opened: socket.opened, readable, writable: socket.writable, close: () => socket.close() };
+	return runConnection(module, hop, workerEnv, { room, remote, local });
 }
 
 // Runs the program for one connection, until it returns or traps. room is

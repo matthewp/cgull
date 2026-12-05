@@ -629,6 +629,52 @@ describe("connections (wasm)", () => {
 		await s.closed;
 	});
 
+	test("cg_mark and cg_release keep a long session's memory level", async () => {
+		const s = open(new Room());
+		await s.read(/hello/);
+		s.send("sub churn\r\nchurn 50\r\n");
+		const [, before] = await s.read(/pages (\d+)\r\n/);
+		s.send("churn 3000\r\n");
+		const [, after] = await s.read(/pages (\d+)\r\n/, 20000);
+		assert.equal(after, before);
+		// Without releasing, the same loop grows it.
+		s.send("churn 3000 leak\r\n");
+		const [, leaked] = await s.read(/pages (\d+)\r\n/, 20000);
+		assert.ok(+leaked > +after + 10, `${leaked} pages after leaking, ${after} before`);
+		s.send("quit\r\n");
+		await s.done;
+	});
+
+	test("through a CGULL_ROOM Durable Object, with both addresses", async () => {
+		const { inRoom, toRoom } = await import("../runtime/shim.js");
+		const room = new Room();
+		// A Durable Object namespace whose connect() hands the other end
+		// to inRoom, as the Durable Object's connect handler would get it.
+		const ns = {
+			getByName: () => ({
+				connect(address) {
+					const up = new TransformStream(), down = new TransformStream();
+					const inside = {
+						opened: Promise.resolve({ localAddress: address, remoteAddress: "" }),
+						readable: up.readable,
+						writable: down.writable,
+						close: async () => {},
+					};
+					inRoom(wasm, inside, {}, room);
+					return { readable: down.readable, writable: up.writable, close: async () => {} };
+				},
+			}),
+		};
+		const s = fakeSocket();
+		s.done = toRoom(ns, s.socket);
+		await s.read(/hello 203\.0\.113\.7:51234 id=1\r\n/);
+		s.send("local\r\necho through\r\n");
+		await s.read(/local 192\.0\.2\.1:23\r\nthrough\r\n/);
+		s.send("quit\r\n");
+		await s.read(/bye/);
+		await s.done;
+	});
+
 	test("the other side hanging up ends the handler", async () => {
 		const s = open(new Room());
 		await s.read(/hello/);
@@ -685,7 +731,8 @@ describe("connections (wasm)", () => {
 		// Input wakes a wait too, and a timeout gives 0.
 		b.send("wait 100\r\n");
 		await b.read(/woke 0\r\n/);
-		b.send("unsub chat\r\n");
+		b.send("unsub chat\r\necho unsubscribed\r\n");
+		await b.read(/unsubscribed\r\n/);
 		a.send("pub chat gone\r\n");
 		await a.read(/sent 0\r\n/);
 		a.send("quit\r\n");

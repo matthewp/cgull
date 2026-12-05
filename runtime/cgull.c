@@ -70,13 +70,73 @@ static cg_middleware *middleware;
 static size_t middleware_len, middleware_cap;
 static cg_handler not_found_handler;
 
-static void *xrealloc(void *p, size_t size) {
+// --- Allocation ------------------------------------------------------------
+//
+// Everything the library allocates comes from xrealloc. In a request
+// nothing needs freeing. A connection may last for hours, so there each
+// block is also listed, in the order made, and cg_release frees those made
+// since a cg_mark. Reallocating a block keeps its place in the list, so a
+// buffer begun before the mark survives growing after it. The list is kept
+// apart from the blocks, so they are still ordinary malloc'd memory.
+
+static void **made;
+static size_t made_len, made_cap;
+static bool tracking;
+
+static void *grow(void *p, size_t size) {
 	p = realloc(p, size);
 	if (!p) {
 		fputs("cgull: out of memory\n", stderr);
 		abort();
 	}
 	return p;
+}
+
+// Where p is in the list, or made_len. Recent blocks are the likeliest.
+static size_t made_find(void *p) {
+	for (size_t i = made_len; i-- > 0;)
+		if (made[i] == p) return i;
+	return made_len;
+}
+
+static void *xrealloc(void *p, size_t size) {
+	if (!tracking) return grow(p, size);
+	size_t i = p ? made_find(p) : made_len;
+	void *q = grow(p, size);
+	if (i < made_len) {
+		made[i] = q;
+	} else if (!p) {
+		if (made_len == made_cap) {
+			made_cap = made_cap ? made_cap * 2 : 256;
+			made = grow(made, made_cap * sizeof *made);
+		}
+		made[made_len++] = q;
+	}
+	return q;
+}
+
+static void xfree(void *p) {
+	if (!p) return;
+	if (tracking) {
+		size_t i = made_find(p);
+		if (i < made_len) {
+			memmove(made + i, made + i + 1, (made_len - i - 1) * sizeof *made);
+			made_len--;
+		}
+	}
+	free(p);
+}
+
+static const char *last_error;
+
+size_t cg_mark(void) { return made_len; }
+
+void cg_release(size_t mark) {
+	while (made_len > mark) {
+		void *p = made[--made_len];
+		if (p == last_error) last_error = NULL;
+		free(p);
+	}
 }
 
 #define GROW(arr, len, cap)                                         \
@@ -574,8 +634,6 @@ __attribute__((import_module("cgull"), import_name("result"))) int
 cg__result(int id, int what, char *buf, size_t cap);
 #endif
 
-static const char *last_error;
-
 const char *cg_error(void) { return last_error; }
 
 static void arg_bytes(strbuf *b, const void *data, size_t len) {
@@ -600,7 +658,7 @@ enum { CALL_DONE, CALL_MISSING, CALL_FAILED };
 
 // Runs an operation. Returns its state; *data (if not NULL) gets the data,
 // NUL-terminated, and *len its length.
-static int call(strbuf *args, char **data, size_t *len) {
+static int call_keep(strbuf *args, char **data, size_t *len) {
 	if (data) *data = NULL;
 	if (len) *len = 0;
 #ifdef __wasm__
@@ -627,6 +685,14 @@ static int call(strbuf *args, char **data, size_t *len) {
 	last_error = "bindings need the WebAssembly build; native builds can't use them";
 	return CALL_FAILED;
 #endif
+}
+
+// The same, freeing args, which are no use afterwards.
+static int call(strbuf *args, char **data, size_t *len) {
+	int state = call_keep(args, data, len);
+	xfree(args->s);
+	*args = (strbuf){0};
+	return state;
 }
 
 typedef struct {
@@ -706,11 +772,18 @@ static cg_rows *rows_decode(const char *data, size_t len) {
 	return rows;
 }
 
+static cg_rows *rows_of(int state, char *data, size_t len) {
+	if (state != CALL_DONE) return NULL;
+	cg_rows *rows = rows_decode(data ? data : "", len);
+	xfree(data);
+	return rows;
+}
+
 static cg_rows *call_rows(strbuf *args) {
 	char *data;
 	size_t len;
-	if (call(args, &data, &len) != CALL_DONE) return NULL;
-	return rows_decode(data ? data : "", len);
+	int state = call(args, &data, &len);
+	return rows_of(state, data, len);
 }
 
 // KV.
@@ -811,6 +884,7 @@ static void bind(cg_d1 *q, char type, const void *data, size_t len) {
 	p[0] = type;
 	if (len) memcpy(p + 1, data, len);
 	arg_bytes(&q->args, p, len + 1);
+	xfree(p);
 }
 
 void cg_d1_bind_text(cg_d1 *q, const char *s) {
@@ -821,11 +895,13 @@ void cg_d1_bind_text(cg_d1 *q, const char *s) {
 void cg_d1_bind_int(cg_d1 *q, long long n) {
 	char *s = cg_sprintf("%lld", n);
 	bind(q, 'i', s, strlen(s));
+	xfree(s);
 }
 
 void cg_d1_bind_real(cg_d1 *q, double d) {
 	char *s = cg_sprintf("%.17g", d);
 	bind(q, 'r', s, strlen(s));
+	xfree(s);
 }
 
 void cg_d1_bind_blob(cg_d1 *q, const void *data, size_t len) {
@@ -837,7 +913,10 @@ void cg_d1_bind_null(cg_d1 *q) {
 }
 
 cg_rows *cg_d1_exec(cg_d1 *q) {
-	return call_rows(&q->args);
+	char *data;
+	size_t len;
+	int state = call_keep(&q->args, &data, &len);
+	return rows_of(state, data, len);
 }
 
 cg_rows *cg_d1_query(const char *db, const char *sql) {
@@ -1479,7 +1558,7 @@ void cg_conn_vprintf(cg_conn *c, const char *fmt, va_list ap) {
 	char *buf = (size_t)n < sizeof stack ? stack : xrealloc(NULL, (size_t)n + 1);
 	vsnprintf(buf, (size_t)n + 1, fmt, ap);
 	cg_conn_write(c, buf, (size_t)n);
-	if (buf != stack) free(buf);
+	if (buf != stack) xfree(buf);
 }
 
 void cg_conn_printf(cg_conn *c, const char *fmt, ...) {
@@ -1539,11 +1618,14 @@ int cg_conn_wait(cg_conn *c, int timeout_ms) {
 	if (c->closed) return CG_CLOSED;
 	cg_conn_flush(c);
 #ifdef __wasm__
+	char ms[16];
+	snprintf(ms, sizeof ms, "%d", timeout_ms);
 	strbuf a = op_start("conn.wait", "");
-	arg_str(&a, cg_sprintf("%d", timeout_ms));
+	arg_str(&a, ms);
 	char *data;
 	if (call(&a, &data, NULL) != CALL_DONE) return CG_CLOSED;
 	int mask = atoi(data);
+	xfree(data);
 #else
 	struct pollfd p = {.fd = 0, .events = POLLIN};
 	int r = poll(&p, 1, timeout_ms);
@@ -1561,7 +1643,10 @@ int cg_publish(const char *topic, const char *msg) {
 	arg_str(&a, topic);
 	arg_str(&a, msg);
 	char *data;
-	return call(&a, &data, NULL) == CALL_DONE ? atoi(data) : -1;
+	if (call(&a, &data, NULL) != CALL_DONE) return -1;
+	int n = atoi(data);
+	xfree(data);
+	return n;
 }
 
 static bool room_op(const char *op, const char *arg) {
@@ -1585,6 +1670,7 @@ const char *cg_message(const char **topic) {
 	reader r = {data, data + len, false};
 	char *t = read_str(&r, NULL);
 	char *msg = read_str(&r, NULL);
+	xfree(data);
 	if (r.bad) return NULL;
 	if (topic) *topic = t;
 	return msg;
@@ -1605,6 +1691,10 @@ static int run_connection(void) {
 #else
 	conn.id = id ? id : cg_sprintf("%ld", (long)getpid());
 #endif
+	// The output buffer lasts the whole connection, so it's made before
+	// the list of blocks for cg_release begins.
+	sb_add(&conn.out, "", 0);
+	tracking = true;
 	if (conn_handler) conn_handler(&conn);
 	cg_conn_flush(&conn);
 	return 0;

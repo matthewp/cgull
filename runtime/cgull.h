@@ -340,9 +340,15 @@ bool cg_password_verify(const char *password, const char *stored);
 // Output is buffered, and sent whenever the handler reads or waits, and
 // when it returns; cg_conn_flush sends it sooner.
 //
-// A connection lives far longer than a request, so memory matters: the
-// strings cg_* functions return come from malloc, and a handler that
-// loops for hours should free() the ones it's done with.
+// A connection lives far longer than a request, so memory matters. What
+// cg_* functions return is still not to be freed, but a handler that loops
+// can give it all back at once, each time round:
+//
+//     for (;;) {
+//         size_t mark = cg_mark();
+//         ... draw a screen, read a choice ...
+//         cg_release(mark);
+//     }
 
 typedef struct cg_conn cg_conn;
 typedef void (*cg_conn_handler)(cg_conn *c);
@@ -383,6 +389,14 @@ enum {
 	CG_CLOSED = 4,   // the other side closed it
 };
 int cg_conn_wait(cg_conn *c, int timeout_ms);
+
+// A point to free back to: cg_release frees everything cg_* functions have
+// returned since cg_mark gave mark (strings, rows, JSON values, fetches),
+// which must not be used afterwards. Memory from your own malloc is left
+// alone. Only in a connection handler; in a request, cg_release does
+// nothing, as the memory goes when the request ends.
+size_t cg_mark(void);
+void cg_release(size_t mark);
 
 // --- Rooms -----------------------------------------------------------------
 //

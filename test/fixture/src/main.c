@@ -365,6 +365,31 @@ static void conn(cg_conn *c) {
 			cg_conn_printf(c, "woke %d\r\n", mask);
 			const char *topic, *msg;
 			while ((msg = cg_message(&topic))) cg_conn_printf(c, "msg %s %s\r\n", topic, msg);
+		} else if (!strncmp(line, "churn ", 6)) {
+			// Lots of library allocations, given back each time round
+			// with cg_mark and cg_release (or not, with "churn N leak"):
+			// how big is memory afterwards?
+			int n = atoi(line + 6);
+			bool keep = strstr(line, "leak") != NULL;
+			for (int i = 0; i < n; i++) {
+				size_t mark = cg_mark();
+				char *s = cg_sprintf("%0500d", i);
+				cg_rows *r = cg_who();
+				const char *json = "{\"a\":[1,2,3],\"b\":\"text\"}";
+				cg_json_value *v = cg_json_parse(json, strlen(json));
+				cg_publish("churn", cg_esc(s));
+				cg_conn_wait(c, 0);
+				while (cg_message(NULL)) {}
+				if (!r || !v || !cg_json_get(v, "b")) cg_conn_puts(c, "broken\r\n");
+				if (!keep) cg_release(mark);
+			}
+#ifdef __wasm__
+			cg_conn_printf(c, "pages %zu\r\n", __builtin_wasm_memory_size(0));
+#else
+			cg_conn_puts(c, "pages 0\r\n");
+#endif
+		} else if (!strcmp(line, "local")) {
+			cg_conn_printf(c, "local %s\r\n", cg_conn_local(c));
 		} else if (!strcmp(line, "log")) {
 			cg_log("a line for the log");
 		} else if (!strcmp(line, "crash")) {
