@@ -192,6 +192,8 @@ li { margin-bottom: 0.3em; }
 
 /* Release notes: the date beside each version. */
 h2 .when { font: italic 400 0.8em var(--serif); color: var(--muted); margin-left: 0.4em; }
+h2 .anchor { color: var(--muted); text-decoration: none; font-weight: 400; margin-left: 0.3em; }
+h2 .anchor:hover { color: var(--blue); }
 
 /* --- Appendix A -------------------------------------------------------------- */
 

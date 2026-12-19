@@ -5,7 +5,7 @@ runtime. Every release is also on
 <a href="https://github.com/matthewp/cgull/releases" target=_blank>GitHub</a>
 and <a href="https://www.npmjs.com/package/create-cgull" target=_blank>npm</a>.</p>
 
-<h2 id=v0.9.0>0.9.0 <span class=when>December 19, 2026</span></h2>
+<h2 id=v0.9.0>0.9.0 <span class=when>December 19, 2026</span> <a class=anchor href="#v0.9.0" aria-label="Link to 0.9.0">#</a></h2>
 
 <p><b>Cron triggers.</b> A program can now run on a schedule, with no
 request: <code>cg_cron</code> registers a handler for a cron trigger
@@ -40,7 +40,7 @@ schedule, so the same program runs from an ordinary crontab.</li>
 
 <p>See <a href="/environment#s7">Section 7.7</a>.</p>
 
-<h2 id=v0.8.0>0.8.0 <span class=when>December 5, 2026</span></h2>
+<h2 id=v0.8.0>0.8.0 <span class=when>December 5, 2026</span> <a class=anchor href="#v0.8.0" aria-label="Link to 0.8.0">#</a></h2>
 
 <p><b>TCP connections.</b> A program can answer raw TCP connections as
 well as HTTP requests: a telnet BBS, a line protocol, a game server.
@@ -66,7 +66,7 @@ restart.</li>
 
 <p>See <a href="/connections">Chapter 10</a>.</p>
 
-<h2 id=v0.7.0>0.7.0 <span class=when>December 2, 2026</span></h2>
+<h2 id=v0.7.0>0.7.0 <span class=when>December 2, 2026</span> <a class=anchor href="#v0.7.0" aria-label="Link to 0.7.0">#</a></h2>
 
 <p><b>Faster than JavaScript.</b> Instances of the program are now reused,
 with memory reset between requests, so each request still starts fresh
@@ -78,12 +78,12 @@ change.</p>
 <p><b>Sleeping.</b> <code>sleep</code>, <code>usleep</code> and
 <code>nanosleep</code> work, and cost no CPU while they wait.</p>
 
-<h2 id=v0.6.1>0.6.1 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.6.1>0.6.1 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.6.1" aria-label="Link to 0.6.1">#</a></h2>
 
 <p>Fixed an endless restart loop under <code>cf dev</code>: an unchanged
 rebuild no longer rewrites <code>build/</code>.</p>
 
-<h2 id=v0.6.0>0.6.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.6.0>0.6.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.6.0" aria-label="Link to 0.6.0">#</a></h2>
 
 <p><b>JSON and cryptography.</b> A JSON parser
 (<code>cg_json_parse</code>, <code>cg_json_get</code>,
@@ -91,31 +91,31 @@ rebuild no longer rewrites <code>build/</code>.</p>
 PBKDF2 through WebCrypto; <code>cg_token</code> for session tokens; and
 <code>cg_password_hash</code> and <code>cg_password_verify</code>.</p>
 
-<h2 id=v0.5.0>0.5.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.5.0>0.5.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.5.0" aria-label="Link to 0.5.0">#</a></h2>
 
 <p>Projects use <code>cf</code>: a <code>cloudflare.config.ts</code>,
 cgull's Vite plugin, which compiles <code>src/</code> before every build
 and whenever it changes, and <code>cf dev</code>, <code>cf build</code>
 and <code>cf deploy</code>.</p>
 
-<h2 id=v0.4.0>0.4.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.4.0>0.4.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.4.0" aria-label="Link to 0.4.0">#</a></h2>
 
 <p><b>R2.</b> <code>cg_r2_get</code>, <code>cg_r2_put</code>,
 <code>cg_r2_delete</code>, <code>cg_r2_head</code> and
 <code>cg_r2_list</code>, and <code>cg_r2_serve</code>, which streams an
 object straight into the response.</p>
 
-<h2 id=v0.3.0>0.3.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.3.0>0.3.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.3.0" aria-label="Link to 0.3.0">#</a></h2>
 
 <p><b>Bindings.</b> KV and D1, and <code>cg_call</code> for any other
 binding's methods, JSON in and out.</p>
 
-<h2 id=v0.2.0>0.2.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.2.0>0.2.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.2.0" aria-label="Link to 0.2.0">#</a></h2>
 
 <p><b>Outgoing requests.</b> <code>cg_fetch</code> sends HTTP requests
 from C, and the program waits for the answer as if it were blocking.</p>
 
-<h2 id=v0.1.0>0.1.0 <span class=when>November 29, 2026</span></h2>
+<h2 id=v0.1.0>0.1.0 <span class=when>November 29, 2026</span> <a class=anchor href="#v0.1.0" aria-label="Link to 0.1.0">#</a></h2>
 
 <p>The first release, published to npm as <code>create-cgull</code>: the
 router, request and response helpers, and the <code>cgull</code> command

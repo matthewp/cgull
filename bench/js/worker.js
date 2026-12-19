@@ -27,7 +27,7 @@ import text_tutorial from "../../docs/src/pages/tutorial.html";
 
 import pkg from "../../package.json";
 const CGULL_VERSION = pkg.version;
-const STYLE_VERSION = "12";
+const STYLE_VERSION = "13";
 const SOURCE_URL = "https://github.com/matthewp/cgull";
 const AGENT_PROMPT =
 	"Read https://cgull.org/start.md and follow it to start a new cgull " +
