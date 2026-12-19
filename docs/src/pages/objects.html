@@ -1,0 +1,269 @@
+<p>Everything so far forgets. Each request starts the program afresh, and
+what has to last goes into KV or D1, where every request on every machine
+can see it, but none can hold it still. A Durable Object is the other
+kind of storage: a named instance, with a database of its own, that
+requests reach one at a time. It is the place for a counter that must
+not skip, a limit shared by the whole site, a lock, a game in progress.
+This chapter shows how to write one in C, how to reach it, and how to
+wake it with an alarm.</p>
+
+<h2>An Object of Your Own</h2>
+
+<p>An object is declared in <code>cloudflare.config.ts</code>: its class
+under <code>exports</code>, and a binding to reach it by under
+<code>env</code>:</p>
+
+<pre>import { bindings, defineConfig, exports } from "cf/config";
+
+export default defineConfig({
+	worker: {
+		name: "my-app",
+		...
+		exports: { Counter: exports.durableObject({ storage: "sqlite" }) },
+		env: {
+			COUNTER: bindings.durableObject({ worker: "my-app", exportName: "Counter" }),
+		},
+	},
+});</pre>
+
+<p>The class is written in C, in the same program as the Worker. The
+program asks <code>cg_object</code> which it is running as, and registers
+that one's routes:</p>
+
+<pre>#include <cgull.h>
+
+static void add(cg_req *req, cg_res *res)
+{
+	cg_d1_query(CG_SELF, "CREATE TABLE IF NOT EXISTS counter (n INTEGER NOT NULL)");
+	cg_d1_query(CG_SELF, "INSERT INTO counter SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM counter)");
+	cg_rows *r = cg_d1_query(CG_SELF, "UPDATE counter SET n = n + 1 RETURNING n");
+	cg_text(res, 200, cg_sprintf("%s: %lld\n", cg_object_name(), cg_row_int(r, 0, "n")));
+}
+
+static void count(cg_req *req, cg_res *res)
+{
+	cg_fetch *f = cg_fetch_new("POST", cg_sprintf("do://COUNTER/%s/add", cg_param(req, "name")));
+	cg_fetch_send(f);
+	cg_text(res, 200, cg_fetch_body(f, NULL));
+}
+
+int main(void)
+{
+	if (cg_object("Counter")) {
+		cg_post("/add", add);
+		return cg_run();
+	}
+	cg_post("/count/:name", count);
+	return cg_run();
+}</pre>
+
+<p><code>cgull build</code> reads the classes from
+<code>cloudflare.config.ts</code> and writes a JavaScript class for each
+into <code>build/worker.js</code>, which runs the same program with
+<code>cg_object</code> answering true for that class. Inside, everything
+of Chapters 3 to 9 works as before: routes, requests, responses, bindings
+and <code>cg_fetch</code>. An object's routes are its own; the Worker
+can't be asked for <code>/add</code>, nor the object for
+<code>/count</code>.</p>
+
+<h2>Reaching an Object</h2>
+
+<p>The Worker reaches an object with <code>cg_fetch</code>, at an address
+of three parts:</p>
+
+<pre>do://COUNTER/alice/add?by=2</pre>
+
+<p>The binding, <code>COUNTER</code>; the object's name,
+<code>alice</code>; and the path it is asked for, with any query string.
+Each name is a different object, made the first time it is asked for and
+kept from then on, anywhere in the world; every request for
+<code>alice</code> reaches the same one, and inside it
+<code>cg_object_name</code> says <code>"alice"</code>. Choose names for
+what must be kept together: one object per user, per room, per game, or
+a single object, called <code>global</code> say, for something the whole
+site shares.</p>
+
+<p>As with any fetch, the program waits for the answer, costing no CPU
+meanwhile. Headers and a body go along as usual. An object can fetch
+other objects, or itself under another name, the same way.</p>
+
+<h2>Its Database</h2>
+
+<p>An object's state is its SQLite database, which no one else can
+touch. The D1 functions reach it under the binding name
+<code>CG_SELF</code>, with the same statements, the same binding of
+parameters, and the same rows back (Section 8.3):</p>
+
+<pre>cg_d1 *q = cg_d1_prepare(CG_SELF, "INSERT INTO moves (player, square) VALUES (?, ?)");
+cg_d1_bind_text(q, player);
+cg_d1_bind_int(q, square);
+cg_d1_exec(q);</pre>
+
+<p>Unlike D1's, these calls never wait: the database is in the same
+place as the object, and a query is a function call. There is no
+migration step either; make tables with <code>CREATE TABLE IF NOT
+EXISTS</code> before using them, as above, which costs next to nothing
+once they exist.</p>
+
+<p>The program's own variables still start afresh with each request, as
+they do in the Worker. That is deliberate: memory can't be corrupted by
+an earlier request, and nothing needs freeing. Whatever must last goes in
+the database.</p>
+
+<h2>One at a Time, Mostly</h2>
+
+<p>An object runs one request at a time, so a read and the write that
+depends on it can't be split by another request, and the counter above
+never skips. The exception is waiting: while a request waits on
+<code>cg_fetch</code> or <code>sleep</code>, the object lets the next
+request start. So keep each read together with its write, before or
+after any fetch, never around one:</p>
+
+<pre>/* Wrong: another request can run during the fetch, and both write n + 1. */
+long long n = cg_row_int(cg_d1_query(CG_SELF, "SELECT n FROM counter"), 0, "n");
+cg_fetch_get(url);
+...
+
+/* Right: the update is one step; fetch after it. */
+cg_d1_query(CG_SELF, "UPDATE counter SET n = n + 1");
+cg_fetch_get(url);</pre>
+
+<p>Each request still runs in an instance of its own, so the two never
+share memory; only the order of their database calls can interleave.</p>
+
+<h2>Alarms</h2>
+
+<p>An object can set an alarm, which wakes it at a time of its choosing,
+whether or not anyone asks it anything. Register a handler beside the
+object's routes with <code>cg_on_alarm</code>, and set the alarm with
+<code>cg_alarm_in</code>, in milliseconds from now, or
+<code>cg_alarm_at</code>, in milliseconds since 1970. Here is a lock
+that lets go by itself if its holder never comes back:</p>
+
+<pre>static void take(cg_req *req, cg_res *res)
+{
+	cg_d1_query(CG_SELF, "CREATE TABLE IF NOT EXISTS lock (holder TEXT)");
+	cg_rows *r = cg_d1_query(CG_SELF, "SELECT holder FROM lock");
+	if (cg_rows_count(r)) {
+		cg_text(res, 409, "taken\n");
+		return;
+	}
+	cg_d1 *q = cg_d1_prepare(CG_SELF, "INSERT INTO lock VALUES (?)");
+	cg_d1_bind_text(q, cg_query(req, "who"));
+	cg_d1_exec(q);
+	cg_alarm_in(30 * 1000);
+	cg_text(res, 200, "yours for 30 seconds\n");
+}
+
+static void expire(int retries)
+{
+	cg_d1_query(CG_SELF, "DELETE FROM lock");
+}
+
+int main(void)
+{
+	if (cg_object("Lock")) {
+		cg_post("/take", take);
+		cg_on_alarm(expire);
+		return cg_run();
+	}
+	...
+}</pre>
+
+<p>An object has one alarm: setting it again moves it, and
+<code>cg_alarm_cancel</code> clears it. <code>cg_alarm_next</code> says
+when it is set for, or 0 if it isn't. The handler runs like a request
+with nothing to answer: it can use the database, bindings and
+<code>cg_fetch</code>, and what it prints goes to the logs. It may run a
+little late, never early. If it fails, by crashing or exiting with a
+status other than 0, Cloudflare runs it again, up to six times, and
+<code>retries</code> counts the attempts from 0. To repeat something,
+set the next alarm from the handler.</p>
+
+<h2>A Rate Limiter</h2>
+
+<p>Some APIs allow one request a second from a whole site. A
+<code>sleep</code> paces only the request that makes it (Section 7.6);
+an object can pace them all, by handing out turns. Each caller asks the
+object when it may go; the object answers with how long to wait, and
+books the next turn a second after:</p>
+
+<pre>#include <cgull.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+static long long now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_REALTIME, &t);
+	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* The Limiter: when may the caller go? */
+static void next(cg_req *req, cg_res *res)
+{
+	cg_d1_query(CG_SELF, "CREATE TABLE IF NOT EXISTS turn (at INTEGER NOT NULL)");
+	cg_rows *r = cg_d1_query(CG_SELF, "SELECT at FROM turn");
+	long long now = now_ms();
+	long long at = cg_rows_count(r) ? cg_row_int(r, 0, "at") : now;
+	if (at &lt; now)
+		at = now;
+	cg_d1 *q = cg_d1_prepare(CG_SELF, cg_rows_count(r) ? "UPDATE turn SET at = ?"
+	                                                   : "INSERT INTO turn VALUES (?)");
+	cg_d1_bind_int(q, at + 1000);
+	cg_d1_exec(q);
+	cg_text(res, 200, cg_sprintf("%lld", at - now));
+}
+
+/* The Worker: wait for a turn, then call the API. */
+static void lookup(cg_req *req, cg_res *res)
+{
+	cg_fetch *turn = cg_fetch_new("POST", "do://LIMITER/musicbrainz/next");
+	cg_fetch_send(turn);
+	usleep(atoll(cg_fetch_body(turn, NULL)) * 1000);
+	cg_fetch *f = cg_fetch_get(cg_sprintf("https://musicbrainz.org/ws/2/release/%s?fmt=json",
+	                                      cg_param(req, "id")));
+	cg_json(res, cg_fetch_status(f), cg_fetch_body(f, NULL));
+}
+
+int main(void)
+{
+	if (cg_object("Limiter")) {
+		cg_post("/next", next);
+		return cg_run();
+	}
+	cg_get("/release/:id", lookup);
+	return cg_run();
+}</pre>
+
+<p>The read and the write in <code>next</code> come with no wait between
+them, so no two callers get the same turn, however many arrive at once,
+from wherever. The waiting is done by the callers, in the Worker, where
+it costs nothing; the object is busy for a moment per caller.</p>
+
+<h2>Trying It Locally</h2>
+
+<p>Under <code>cf dev</code>, objects run on your machine, each with its
+own local database, kept between runs, and alarms ring as they would in
+production. Native builds have no objects: there,
+<code>cg_object</code> is always false, and <code>CG_SELF</code> and the
+alarm functions fail, as other bindings do. Deploying needs nothing
+more; Cloudflare makes the class when it first sees it in the
+configuration.</p>
+
+<p>Renaming or removing a class that has objects in production is done
+in the configuration too, so their data isn't simply orphaned; see
+Cloudflare's guide to <a
+href="https://developers.cloudflare.com/durable-objects/"
+target=_blank>Durable Objects</a> for that and for the limits.</p>
+
+<p class=exercise>Give each visitor to a page a counter of their own,
+named by a cookie, and show how many times they have been.</p>
+
+<p class=exercise>Add a <code>/release</code> route to the lock that only
+its holder may call, and cancel the alarm when it does.</p>
+
+<p class=exercise>Make the rate limiter take the rate from a query
+string, so that one object can pace several APIs, each under its own
+name.</p>

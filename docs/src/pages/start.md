@@ -114,6 +114,19 @@ int main(void)
   match the trigger's exactly (`NULL` takes any). It has bindings and
   fetch but no request or response; log with `cg_log`. Try it with
   `npx cgull run --cron '0 3 * * *'`.
+- Durable Objects (a named instance with its own SQLite, one request at a
+  time): declare `exports: { Counter: exports.durableObject({ storage:
+  "sqlite" }) }` and `env: { COUNTER: bindings.durableObject({ worker:
+  "<name>", exportName: "Counter" }) }` in `cloudflare.config.ts`. In
+  `main`, `if (cg_object("Counter")) { cg_post("/add", add); return
+  cg_run(); }` before the Worker's routes. Reach it from the Worker with
+  `cg_fetch_new("POST", "do://COUNTER/<name>/add")`. Inside, state goes in
+  `cg_d1_query(CG_SELF, sql)` (same D1 API, synchronous; create tables
+  with `CREATE TABLE IF NOT EXISTS`), not in globals; `cg_object_name()`
+  is the name. Keep each read and its write together with no `cg_fetch`
+  in between. Alarms: `cg_on_alarm(handler)` with `void handler(int
+  retries)`, `cg_alarm_in(ms)`, `cg_alarm_at(ms_since_1970)`,
+  `cg_alarm_next()`, `cg_alarm_cancel()`; a failing handler is retried.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
