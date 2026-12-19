@@ -17,6 +17,8 @@ Usage:
   cgull build --native       Compile a native CGI binary, build/app
   cgull run [options] <path>
                              Build, then run one request and print the response
+  cgull run --cron <schedule>
+                             Build, then run the cron handler for schedule
       -X, --method <method>    GET by default (POST with -d)
       -H, --header 'Name: v'   Add a request header (repeatable)
       -d, --data <body>        Request body (@file reads a file), sent as a
@@ -24,6 +26,7 @@ Usage:
       -e, --env NAME=value     Set a Worker var (repeatable)
       -i, --include            Print the status and headers too
       --native                 Run build/app instead of the wasm
+      --cron <schedule>        Fire a cron trigger instead of sending a request
   cgull dev [args]           cf dev
   cgull deploy [args]        cf deploy
   cgull setup                Download wasi-sdk if it isn't there yet
@@ -35,7 +38,7 @@ wasi-sdk is looked for in $WASI_SDK_PATH, then ~/.cache/wasi-sdk.
 // --- Running one request ---------------------------------------------------
 
 function parseRunArgs(args) {
-	const opts = { method: null, headers: [], data: null, env: {}, include: false, native: false, debug: false };
+	const opts = { method: null, headers: [], data: null, env: {}, include: false, native: false, debug: false, cron: null };
 	let target = null;
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i];
@@ -49,8 +52,13 @@ function parseRunArgs(args) {
 		} else if (a === "-i" || a === "--include") opts.include = true;
 		else if (a === "--native") opts.native = true;
 		else if (a === "--debug") opts.debug = true;
+		else if (a === "--cron") opts.cron = next();
 		else if (a.startsWith("-")) die(`unknown option ${a}`);
 		else target = a;
+	}
+	if (opts.cron != null) {
+		if (target) die("run takes a path or --cron, not both");
+		return opts;
 	}
 	if (!target) die("run needs a path, e.g. cgull run /hello");
 	opts.url = new URL(target, "http://localhost:5173/").href;
@@ -62,6 +70,7 @@ function parseRunArgs(args) {
 async function run(args) {
 	const opts = parseRunArgs(args);
 	const built = await build({ debug: opts.debug, native: opts.native });
+	if (opts.cron != null) return runCron(built, opts);
 	const headers = new Headers(
 		opts.headers.map((h) => {
 			const i = h.indexOf(":");
@@ -101,6 +110,31 @@ async function run(args) {
 }
 
 // The native binary through the same CGI plumbing, so both behave alike.
+// --cron: what a cron trigger would do, with the same variables and local
+// bindings as a request. The handler's output is printed as it is logged.
+async function runCron(built, opts) {
+	const root = projectRoot();
+	const vars = { ...(await localVars(root)), ...opts.env };
+	if (opts.native) {
+		const time = String(Math.floor(Date.now() / 1000));
+		const env = { PATH: process.env.PATH, ...vars, CGULL_CRON: opts.cron, CGULL_CRON_TIME: time };
+		const r = spawnSync(built, [], { env, stdio: "inherit" });
+		if (r.status !== 0) die(`build/app exited with ${r.status ?? r.signal}`);
+		return;
+	}
+	const { runScheduled } = await import(pathToFileURL(path.join(path.dirname(built), "shim.js")));
+	const module = new WebAssembly.Module(fs.readFileSync(built));
+	const usesBindings = WebAssembly.Module.imports(module).some((i) => i.module === "cgull" && i.name === "call");
+	const platform = usesBindings ? await localBindings(root) : null;
+	try {
+		await runScheduled(module, { cron: opts.cron, scheduledTime: Date.now() }, { ...vars, ...platform?.env, ...opts.env });
+	} catch (e) {
+		die(e.message.replace(/^cgull: /, ""));
+	} finally {
+		await platform?.dispose();
+	}
+}
+
 async function runNative(bin, request, vars) {
 	const shim = await import(pathToFileURL(path.join(RUNTIME, "shim.js")));
 	const body = Buffer.from(await request.arrayBuffer());

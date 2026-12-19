@@ -62,6 +62,40 @@ export async function runCgi(module, request, workerEnv = {}) {
 	return serve ? serveR2(request, response, workerEnv, serve) : response;
 }
 
+// A cron trigger: the program runs with CGULL_CRON set to the schedule
+// that fired and CGULL_CRON_TIME to when it was due, in Unix seconds, and
+// no request. What it prints goes to the logs. A crash or an exit status
+// other than 0 throws, so Cloudflare counts the run as failed.
+export async function runScheduled(module, controller, workerEnv = {}) {
+	const info = moduleInfo(module);
+	const env = {
+		...stringVars(workerEnv),
+		CGULL_CRON: controller.cron ?? "",
+		CGULL_CRON_TIME: String(Math.floor((controller.scheduledTime ?? Date.now()) / 1000)),
+	};
+	const ctx = {
+		environ: Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`)),
+		out: { 1: [], 2: [] },
+		stdin: new Uint8Array(),
+		stdinPos: 0,
+		fetched: [],
+		results: [],
+		bindings: workerEnv,
+	};
+	let result;
+	const slot = acquire(module, info);
+	try {
+		result = await runOn(slot, ctx);
+	} catch (e) {
+		throw new Error(`cgull: the program crashed: ${e}`);
+	}
+	release(info, slot);
+	const { stdout, stderr, code } = result;
+	if (stdout.length) console.log(decoder.decode(stdout).trimEnd());
+	if (stderr.length) console.log(decoder.decode(stderr).trimEnd());
+	if (code !== 0) throw new Error(`cgull: the program exited with status ${code}`);
+}
+
 // cg_r2_serve: the program set this header instead of writing a body, and
 // the object goes straight from R2 into the response. R2 itself handles
 // If-None-Match (onlyIf) and Range.

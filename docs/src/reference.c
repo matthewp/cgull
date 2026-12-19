@@ -21,6 +21,7 @@ const char *const reference_groups[] = {
 	"Encodings and Crypto",
 	"Connections",
 	"Rooms",
+	"Cron",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -429,6 +430,11 @@ const ref_entry reference[] = {
 	 "What this connection shows the room in <code>cg_who</code>'s <code>status</code> column: a name, what it's doing. Up to the program; it starts empty."},
 	{"cg_who", "Rooms", "cg_rows *cg_who(void);",
 	 "The room's connections, oldest first, as rows with columns <code>id</code>, <code>remote</code>, <code>since</code> (Unix seconds) and <code>status</code>. A request handler can ask too, given a <code>CGULL_ROOM</code> Durable Object."},
+	// --- Cron
+	{"cg_cron_handler", "Cron", "typedef void (*cg_cron_handler)(const char *schedule, time_t when);",
+	 "A cron handler. It gets the schedule that fired, as written in the trigger, and the time the run was due, in Unix seconds."},
+	{"cg_cron", "Cron", "void cg_cron(const char *schedule, cg_cron_handler handler);",
+	 "Runs <code>handler</code> when the cron trigger for <code>schedule</code> fires; <code>schedule</code> must match the trigger's exactly. With <code>NULL</code>, the handler takes any schedule that has none of its own. Call it in <code>main</code> beside the routes; <code>cg_run</code> calls the handler when the program was started by a trigger (<code>CGULL_CRON</code> set) rather than a request. The run fails if no handler matches, or the program exits with a status other than <code>0</code>."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

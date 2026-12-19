@@ -25,6 +25,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <time.h>
 
 // The cgull version as a string, e.g. "0.8.0". `cgull build` defines it.
 #ifndef CGULL_VERSION
@@ -423,5 +424,42 @@ bool cg_set_status(const char *status);
 // The room's connections, oldest first, as rows with columns "id",
 // "remote", "since" (Unix seconds) and "status".
 cg_rows *cg_who(void);
+
+// --- Cron ------------------------------------------------------------------
+//
+// A Worker can also run on a schedule, from a cron trigger in
+// cloudflare.config.ts:
+//
+//     triggers: [triggers.scheduled({ schedule: "0 3 * * *" })],
+//
+// A cgull program handles each schedule with a handler, registered with its
+// routes:
+//
+//     static void nightly(const char *schedule, time_t when) {
+//         cg_d1_query("DB", "DELETE FROM sessions WHERE expires < unixepoch()");
+//     }
+//
+//     int main(void) {
+//         cg_cron("0 3 * * *", nightly);
+//         return cg_run();
+//     }
+//
+// cg_run calls the handler registered for the schedule that fired, written
+// exactly as in the trigger, or the one registered for NULL, which takes
+// any schedule. when is the time it was due, in Unix seconds. Bindings,
+// fetch and cg_publish work as in a request; there's just no response.
+// What the handler prints goes to the Worker's logs. The run fails (as
+// Cloudflare reports it) if there's no handler for the schedule, or the
+// program exits with a status other than 0.
+//
+// In a native build, cg_run looks for the schedule in CGULL_CRON, and the
+// time in CGULL_CRON_TIME (now, if unset), so a crontab can run the same
+// program.
+
+typedef void (*cg_cron_handler)(const char *schedule, time_t when);
+
+// Runs handler when the trigger for schedule fires; NULL for any schedule
+// without a handler of its own.
+void cg_cron(const char *schedule, cg_cron_handler handler);
 
 #endif

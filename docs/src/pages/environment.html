@@ -148,6 +148,83 @@ other. To keep a whole site under a limit, the count has to live
 somewhere they share, such as a Durable Object. Like fetching, sleeping
 needs Node.js 24 or later under <code>cgull run</code>.</p>
 
+<h2>Running on a Schedule</h2>
+
+<p>A program can also run at set times, with no request: to clear out
+old sessions every night, say, or check a feed every hour. The times are
+cron triggers, given in <code>cloudflare.config.ts</code> in cron's
+five fields, minute, hour, day of the month, month and day of the week,
+in UTC:</p>
+
+<pre>import { bindings, defineConfig, triggers } from "cf/config";
+
+export default defineConfig({
+	worker: {
+		...
+		triggers: [
+			triggers.scheduled({ schedule: "0 3 * * *" }),      // 3 a.m. every day
+			triggers.scheduled({ schedule: "*/15 * * * *" }),   // every 15 minutes
+		],
+	},
+});</pre>
+
+<p>The program says what to do for each with <code>cg_cron</code>, beside
+its routes. The schedule must be written exactly as in the trigger:</p>
+
+<pre>static void nightly(const char *schedule, time_t when)
+{
+	cg_rows *r = cg_d1_query("DB", "DELETE FROM sessions WHERE expires &lt; unixepoch()");
+	cg_log("cleared %lld old sessions", r ? cg_rows_changes(r) : 0LL);
+}
+
+static void poll_feed(const char *schedule, time_t when)
+{
+	cg_fetch *f = cg_fetch_get("https://example.com/feed.json");
+	...
+}
+
+int main(void)
+{
+	cg_get("/", home);
+	cg_cron("0 3 * * *", nightly);
+	cg_cron("*/15 * * * *", poll_feed);
+	return cg_run();
+}</pre>
+
+<p>A handler gets the schedule that fired and <code>when</code>, the
+time the run was due in Unix seconds, which may be a little before it
+actually starts. It can use bindings, <code>cg_fetch</code>,
+<code>sleep</code> and <code>cg_publish</code>, as a request handler can,
+but has no request to read and no response to write; what it prints goes
+to the Worker's logs. A handler registered for <code>NULL</code> takes
+every schedule without one of its own. A run fails, and Cloudflare's
+list of past cron events says so, when no handler matches or the program
+exits with a status other than 0, as with <code>exit(1)</code>.</p>
+
+<p>Locally, triggers don't fire by themselves. <code>cgull run</code>
+fires one, with the same variables and local bindings as
+<code>cf dev</code>, and prints what the handler logs:</p>
+
+<pre>$ npx cgull run --cron '0 3 * * *'
+cleared 12 old sessions</pre>
+
+<p>To fire one in a running <code>cf dev</code> instead, name the Worker
+and the schedule:</p>
+
+<pre>curl -X POST 'http://localhost:5173/cdn-cgi/local/explorer/api/local/scheduled?worker=my-app' \
+     -H 'Content-Type: application/json' -d '{"cron": "0 3 * * *"}'</pre>
+
+<p>The answer's <code>outcome</code> is <code>"ok"</code>, or
+<code>"exception"</code> for a run that failed. A native build runs a
+handler when <code>CGULL_CRON</code> holds its schedule, so an ordinary
+crontab can run the same program:</p>
+
+<pre>0 3 * * *  CGULL_CRON='0 3 * * *' /srv/app/build/app</pre>
+
+<p>For the limits and the finer points of the syntax, see
+<a href="https://developers.cloudflare.com/workers/configuration/cron-triggers/"
+target=_blank>Cloudflare's documentation</a>.</p>
+
 <h2>What Isn't There</h2>
 
 <p>Some of the standard library has nothing behind it:</p>
@@ -174,3 +251,6 @@ in UTC.</p>
 
 <p class=exercise>Write a handler that fetches two pages and answers with
 the length of each. Which takes longer, the C or the waiting?</p>
+
+<p class=exercise>Add a cron trigger that runs every five minutes and
+logs the time it was due, and fire it with <code>cgull run --cron</code>.</p>

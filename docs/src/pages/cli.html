@@ -65,7 +65,8 @@ Section 11.5 for what it is good for.</p>
 
 <h2>cgull run</h2>
 
-<pre>cgull run [<i>options</i>] <i>path</i></pre>
+<pre>cgull run [<i>options</i>] <i>path</i>
+cgull run [<i>options</i>] --cron <i>schedule</i></pre>
 
 <p>Builds the program, sends it one request, and prints the response body.
 No server is started and nothing is deployed, so it is the fastest way to
@@ -80,6 +81,7 @@ from the shell.</p>
 <tr><td><code>-i</code>, <code>--include</code></td><td>Prints the status line and headers before the body.</td></tr>
 <tr><td><code>--native</code></td><td>Builds and runs the native program instead of the WebAssembly.</td></tr>
 <tr><td><code>--debug</code></td><td>Builds as <code>cgull build --debug</code> does.</td></tr>
+<tr><td><code>--cron</code> <i>schedule</i></td><td>Fires the cron trigger for <i>schedule</i> instead of sending a request, and prints what the handler logs (Section 7.7). Takes no path.</td></tr>
 </table>
 
 <p>As with curl, a body sent with <code>-d</code> is labelled as a form,

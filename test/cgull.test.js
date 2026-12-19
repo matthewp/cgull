@@ -8,7 +8,7 @@ import path from "node:path";
 import { before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { cgiEnv, configure, parseResponse, runCgi } from "../runtime/shim.js";
+import { cgiEnv, configure, parseResponse, runCgi, runScheduled } from "../runtime/shim.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, "fixture");
@@ -486,9 +486,56 @@ describe("bindings", () => {
 		assert.equal(await missing.text(), "no file, error=(none)");
 	});
 
+	test("cron: the schedule's handler runs, with bindings, and logs", async () => {
+		const logs = await logged(() =>
+			runScheduled(wasm, { cron: "*/5 * * * *", scheduledTime: 1767225600000 }, env));
+		assert.deepEqual(logs, ["tick */5 * * * * at 1767225600 stored=1"]);
+		assert.equal(await text("/kv/get?k=tick"), "1767225600 (10)");
+	});
+
 	test("native builds say they can't", async () => {
 		const res = await runners.native(new Request("https://example.com/kv/get?k=a"), {});
 		assert.equal(await res.text(), "missing, error=bindings need the WebAssembly build; native builds can't use them");
+	});
+});
+
+// Collects what fn logs with console.log.
+async function logged(fn) {
+	const lines = [];
+	const log = console.log;
+	console.log = (...a) => lines.push(a.join(" "));
+	try {
+		await fn();
+	} finally {
+		console.log = log;
+	}
+	return lines;
+}
+
+describe("cron", () => {
+	test("the catch-all takes other schedules, with the Worker's vars", async () => {
+		const logs = await logged(() => runScheduled(wasm, { cron: "0 3 * * *", scheduledTime: Date.now() }, { GREETING: "hi" }));
+		assert.deepEqual(logs, ["other 0 3 * * * greeting=hi"]);
+	});
+
+	test("a failing run throws, so it counts as failed", async () => {
+		const logs = [];
+		await assert.rejects(
+			async () => logs.push(...(await logged(() => runScheduled(wasm, { cron: "fail", scheduledTime: 0 }, {})))),
+			/exited with status 3/);
+	});
+
+	test("native: CGULL_CRON picks the handler, CGULL_CRON_TIME the time", () => {
+		const run = (vars) => spawnSync(path.join(fixture, "build", "app"), [], { env: vars, encoding: "utf8" });
+		const r = run({ CGULL_CRON: "*/5 * * * *", CGULL_CRON_TIME: "1767225600" });
+		assert.equal(r.status, 0);
+		assert.equal(r.stdout, "tick */5 * * * * at 1767225600 stored=0\n");
+		const now = Math.floor(Date.now() / 1000);
+		const t = Number(/at (\d+)/.exec(run({ CGULL_CRON: "*/5 * * * *" }).stdout)[1]);
+		assert.ok(Math.abs(t - now) < 5);
+		const f = run({ CGULL_CRON: "fail" });
+		assert.equal(f.status, 3);
+		assert.equal(f.stderr, "failing on purpose\n");
 	});
 });
 

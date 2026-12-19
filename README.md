@@ -87,6 +87,8 @@ All of it is in [`runtime/cgull.h`](runtime/cgull.h).
 - **Encodings and crypto:** base64/base64url and hex; `cg_random` and
   `cg_token`; SHA-256, HMAC-SHA256 and PBKDF2 through WebCrypto;
   `cg_timingsafe_equal`; `cg_password_hash`/`cg_password_verify`.
+- **Cron:** `cg_cron(schedule, handler)` runs a handler when a cron
+  trigger fires; `cgull run --cron <schedule>` fires one locally.
 - **Env and logs:** `cg_env("NAME")` reads Worker vars and secrets.
   `cg_log(...)` writes to the Worker's logs. `CGULL_VERSION` is the
   version string.

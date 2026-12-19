@@ -1700,6 +1700,41 @@ static int run_connection(void) {
 	return 0;
 }
 
+// --- Cron ------------------------------------------------------------------
+//
+// A scheduled run is the program started with CGULL_CRON set to the
+// schedule that fired and CGULL_CRON_TIME to when it was due. There's no
+// request and no response; stdout goes to the logs.
+
+typedef struct {
+	const char *schedule;
+	cg_cron_handler handler;
+} cron;
+static cron *crons;
+static size_t crons_len, crons_cap;
+
+void cg_cron(const char *schedule, cg_cron_handler handler) {
+	GROW(crons, crons_len, crons_cap);
+	crons[crons_len++] = (cron){schedule, handler};
+}
+
+static int run_cron(const char *schedule) {
+	cg_cron_handler handler = NULL;
+	for (size_t i = 0; i < crons_len && !handler; i++)
+		if (crons[i].schedule && strcmp(crons[i].schedule, schedule) == 0) handler = crons[i].handler;
+	for (size_t i = 0; i < crons_len && !handler; i++)
+		if (!crons[i].schedule) handler = crons[i].handler;
+	if (!handler) {
+		fprintf(stderr, "cgull: no cron handler for \"%s\"\n", schedule);
+		return 1;
+	}
+	const char *t = getenv("CGULL_CRON_TIME");
+	time_t when = t && *t ? (time_t)strtoll(t, NULL, 10) : time(NULL);
+	handler(schedule, when);
+	fflush(stdout);
+	return 0;
+}
+
 // --- Memory ----------------------------------------------------------------
 
 #ifdef __wasm__
@@ -1799,6 +1834,8 @@ static void write_response(cg_req *req, cg_res *res) {
 int cg_run(void) {
 	const char *proto = getenv("PROTO");
 	if (proto && strcmp(proto, "TCP") == 0) return run_connection();
+	const char *schedule = getenv("CGULL_CRON");
+	if (schedule) return run_cron(schedule);
 
 	static cg_req req;
 	static cg_res res = {.status = 200};

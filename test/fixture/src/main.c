@@ -1,5 +1,6 @@
 // Exercises the whole runtime API; see ../cgull.test.js.
 #include <cgull.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -401,7 +402,29 @@ static void conn(cg_conn *c) {
 	}
 }
 
+// Cron: "*/5 * * * *" stores when it ran in KV (when there's KV), "fail"
+// exits with a status, and anything else goes to the catch-all.
+static void tick(const char *schedule, time_t when) {
+	const char *v = cg_sprintf("%lld", (long long)when);
+	bool stored = cg_kv_put("KV", "tick", v, strlen(v), 0);
+	printf("tick %s at %lld stored=%d\n", schedule, (long long)when, stored);
+}
+
+static void fail(const char *schedule, time_t when) {
+	(void)schedule, (void)when;
+	fprintf(stderr, "failing on purpose\n");
+	exit(3);
+}
+
+static void other(const char *schedule, time_t when) {
+	printf("other %s greeting=%s\n", schedule, cg_env("GREETING") ? cg_env("GREETING") : "-");
+	(void)when;
+}
+
 int main(void) {
+	cg_cron("*/5 * * * *", tick);
+	cg_cron("fail", fail);
+	cg_cron(NULL, other);
 	cg_on_connect(conn);
 	cg_use(guard);
 	cg_get("/", root);

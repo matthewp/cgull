@@ -107,6 +107,13 @@ int main(void)
   tokens; `cg_sha256`, `cg_hmac_sha256`, `cg_pbkdf2_sha256` (WebCrypto,
   ≤ 100000 iterations); `cg_timingsafe_equal` for comparing MACs; and
   `cg_password_hash(pw)` / `cg_password_verify(pw, stored)` for passwords.
+- Cron: add `triggers: [triggers.scheduled({ schedule: "0 3 * * *" })]`
+  to the worker in `cloudflare.config.ts` (import `triggers` from
+  `cf/config`), and `cg_cron("0 3 * * *", handler)` in `main`, with
+  `void handler(const char *schedule, time_t when)`. The schedule must
+  match the trigger's exactly (`NULL` takes any). It has bindings and
+  fetch but no request or response; log with `cg_log`. Try it with
+  `npx cgull run --cron '0 3 * * *'`.
 - Other: `cg_use` (middleware, return false to stop), `cg_not_found`,
   `cg_env("NAME")` for Worker vars and secrets, `cg_log` for logs.
 
