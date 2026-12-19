@@ -52,6 +52,10 @@ static const char text_internals[] = {
 static const char text_performance[] = {
 #embed "pages/performance.html"
 	, 0};
+// Not a chapter: served at /releases, outside the book's numbering.
+static const char text_releases[] = {
+#embed "pages/releases.html"
+	, 0};
 
 static chapter chapters[] = {
 	{"tutorial", "1", "A Tutorial Introduction", text_tutorial, NULL, 0, 0},
@@ -79,7 +83,7 @@ static chapter chapters[] = {
 	"app (Cloudflare Workers in C) with me."
 
 // Bump when public/book.css changes, so browsers fetch the new one.
-#define STYLE_VERSION "11"
+#define STYLE_VERSION "12"
 
 // Roughly what a page of the printed book held.
 #define PAGE_CHARS 2600
@@ -180,7 +184,8 @@ static void page_start(cg_res *res, const char *title, const char *description,
 static void page_end(cg_res *res) {
 	cg_printf(res,
 	          "<p class=colophon>Set in Tinos and Courier Prime. Served by a C "
-	          "program on Cloudflare Workers, cgull %s. "
+	          "program on Cloudflare Workers, cgull %s "
+	          "(<a href=/releases>release notes</a>). "
 	          "<a href=\"" SOURCE_URL "\" target=_blank>Source on GitHub</a>, "
 	          "BSD licensed.</p>\n</body>\n</html>\n",
 	          CGULL_VERSION);
@@ -287,7 +292,7 @@ static void cover(cg_req *req, cg_res *res) {
 	          "<path d=\"M62 8 Q69 0 76 8 Q83 0 90 8\"/>"
 	          "<path d=\"M84 44 Q92 35 100 44 Q108 35 116 44\"/>"
 	          "</svg>\n"
-	          "<div class=cover-edition>Version %s</div>\n"
+	          "<a class=cover-edition href=/releases>Version %s</a>\n"
 	          "<div class=cover-the>THE</div>\n"
 	          "<div class=cover-c>C</div>\n"
 	          "<div class=cover-title>GULL<br>PROGRAMMING<br>SYSTEM</div>\n"
@@ -448,6 +453,20 @@ static void start_md(cg_req *req, cg_res *res) {
 	cg_puts(res, text_start);
 }
 
+// --- Release notes -----------------------------------------------------------
+
+static void releases(cg_req *req, cg_res *res) {
+	page_start(res, "Release Notes · The cgull Book",
+	           "What changed in each version of cgull, which lets you write Cloudflare "
+	           "Workers in C.",
+	           "chapter");
+	cg_puts(res, "<main class=sheet>\n<header class=running><span></span><span>RELEASE NOTES</span>"
+	             "<span class=folio></span></header>\n<h1 class=chapter>Release Notes</h1>\n");
+	render_text(res, NULL, text_releases);
+	cg_puts(res, "<footer class=turn><a rel=prev href=/>&larr; Contents</a></footer>\n</main>\n");
+	page_end(res);
+}
+
 // --- Errors and middleware ---------------------------------------------------
 
 static void errata_page(cg_req *req, cg_res *res) {
@@ -492,6 +511,7 @@ int main(void) {
 	cg_get("/", cover);
 	cg_get("/search", search);
 	cg_get("/start.md", start_md);  // before /:chapter, which would take it
+	cg_get("/releases", releases);
 	cg_get("/:chapter", chapter_page);
 	cg_not_found(not_found);
 	return cg_run();

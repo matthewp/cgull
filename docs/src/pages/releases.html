@@ -1,0 +1,122 @@
+<p>What changed in each version of cgull, newest first. To upgrade, bump
+<code>create-cgull</code> in <code>package.json</code>, run <code>npm
+install</code>, and deploy again; the program is rebuilt with the new
+runtime. Every release is also on
+<a href="https://github.com/matthewp/cgull/releases" target=_blank>GitHub</a>
+and <a href="https://www.npmjs.com/package/create-cgull" target=_blank>npm</a>.</p>
+
+<h2 id=v0.9.0>0.9.0 <span class=when>December 19, 2026</span></h2>
+
+<p><b>Cron triggers.</b> A program can now run on a schedule, with no
+request: <code>cg_cron</code> registers a handler for a cron trigger
+declared in <code>cloudflare.config.ts</code>.</p>
+
+<pre>static void nightly(const char *schedule, time_t when)
+{
+	cg_d1_query("DB", "DELETE FROM sessions WHERE expires &lt; unixepoch()");
+}
+
+int main(void)
+{
+	cg_get("/", home);
+	cg_cron("0 3 * * *", nightly);
+	return cg_run();
+}</pre>
+
+<ul>
+<li>A handler has bindings, <code>cg_fetch</code>, <code>sleep</code> and
+<code>cg_publish</code>, as a request handler does, but no request or
+response. What it prints goes to the Worker's logs.</li>
+<li>Registering one for <code>NULL</code> takes every schedule without a
+handler of its own.</li>
+<li>A crash, an exit status other than 0, or a schedule with no handler
+fails the run, and Cloudflare's cron history shows it.</li>
+<li><code>cgull run --cron '0 3 * * *'</code> fires a trigger locally,
+with your local bindings, since <code>cf dev</code> never fires them by
+itself.</li>
+<li>Native builds run the handler when <code>CGULL_CRON</code> holds its
+schedule, so the same program runs from an ordinary crontab.</li>
+</ul>
+
+<p>See <a href="/environment#s7">Section 7.7</a>.</p>
+
+<h2 id=v0.8.0>0.8.0 <span class=when>December 5, 2026</span></h2>
+
+<p><b>TCP connections.</b> A program can answer raw TCP connections as
+well as HTTP requests: a telnet BBS, a line protocol, a game server.
+<code>cg_on_connect</code> registers a handler that runs for as long as
+the connection is open, with the connection as its stdin and stdout, as
+under inetd. Waiting for input costs no CPU.</p>
+
+<ul>
+<li>Reading and writing with <code>cg_conn_read</code>,
+<code>cg_conn_readline</code>, <code>cg_conn_printf</code> and the rest;
+<code>cg_conn_wait</code> waits for input, a message or a timeout.</li>
+<li>Rooms: connections can subscribe to topics and publish to each other
+(<code>cg_publish</code>, <code>cg_message</code>), and see who's on
+(<code>cg_who</code>). With a <code>CGULL_ROOM</code> Durable Object,
+every connection shares one room, and request handlers can reach it
+too.</li>
+<li><code>cg_mark</code> and <code>cg_release</code> keep a long session's
+memory level.</li>
+<li>Native builds run under tcpserver.</li>
+<li><code>cf dev</code> now picks up changes to cgull itself without a
+restart.</li>
+</ul>
+
+<p>See <a href="/connections">Chapter 10</a>.</p>
+
+<h2 id=v0.7.0>0.7.0 <span class=when>December 2, 2026</span></h2>
+
+<p><b>Faster than JavaScript.</b> Instances of the program are now reused,
+with memory reset between requests, so each request still starts fresh
+but no longer pays for a new instance. Median CPU time per request is
+below that of the same Worker written in JavaScript; see
+<a href="/performance">Appendix B</a>. Nothing in a program needs to
+change.</p>
+
+<p><b>Sleeping.</b> <code>sleep</code>, <code>usleep</code> and
+<code>nanosleep</code> work, and cost no CPU while they wait.</p>
+
+<h2 id=v0.6.1>0.6.1 <span class=when>November 29, 2026</span></h2>
+
+<p>Fixed an endless restart loop under <code>cf dev</code>: an unchanged
+rebuild no longer rewrites <code>build/</code>.</p>
+
+<h2 id=v0.6.0>0.6.0 <span class=when>November 29, 2026</span></h2>
+
+<p><b>JSON and cryptography.</b> A JSON parser
+(<code>cg_json_parse</code>, <code>cg_json_get</code>,
+<code>cg_json_path</code>, …); base64 and hex; SHA-256, HMAC-SHA256 and
+PBKDF2 through WebCrypto; <code>cg_token</code> for session tokens; and
+<code>cg_password_hash</code> and <code>cg_password_verify</code>.</p>
+
+<h2 id=v0.5.0>0.5.0 <span class=when>November 29, 2026</span></h2>
+
+<p>Projects use <code>cf</code>: a <code>cloudflare.config.ts</code>,
+cgull's Vite plugin, which compiles <code>src/</code> before every build
+and whenever it changes, and <code>cf dev</code>, <code>cf build</code>
+and <code>cf deploy</code>.</p>
+
+<h2 id=v0.4.0>0.4.0 <span class=when>November 29, 2026</span></h2>
+
+<p><b>R2.</b> <code>cg_r2_get</code>, <code>cg_r2_put</code>,
+<code>cg_r2_delete</code>, <code>cg_r2_head</code> and
+<code>cg_r2_list</code>, and <code>cg_r2_serve</code>, which streams an
+object straight into the response.</p>
+
+<h2 id=v0.3.0>0.3.0 <span class=when>November 29, 2026</span></h2>
+
+<p><b>Bindings.</b> KV and D1, and <code>cg_call</code> for any other
+binding's methods, JSON in and out.</p>
+
+<h2 id=v0.2.0>0.2.0 <span class=when>November 29, 2026</span></h2>
+
+<p><b>Outgoing requests.</b> <code>cg_fetch</code> sends HTTP requests
+from C, and the program waits for the answer as if it were blocking.</p>
+
+<h2 id=v0.1.0>0.1.0 <span class=when>November 29, 2026</span></h2>
+
+<p>The first release, published to npm as <code>create-cgull</code>: the
+router, request and response helpers, and the <code>cgull</code> command
+that compiles a program to WebAssembly.</p>

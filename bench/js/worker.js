@@ -18,6 +18,7 @@ import text_json from "../../docs/src/pages/json.html";
 import text_memory from "../../docs/src/pages/memory.html";
 import text_performance from "../../docs/src/pages/performance.html";
 import text_preface from "../../docs/src/pages/preface.html";
+import text_releases from "../../docs/src/pages/releases.html";
 import text_requests from "../../docs/src/pages/requests.html";
 import text_responses from "../../docs/src/pages/responses.html";
 import text_routing from "../../docs/src/pages/routing.html";
@@ -26,7 +27,7 @@ import text_tutorial from "../../docs/src/pages/tutorial.html";
 
 import pkg from "../../package.json";
 const CGULL_VERSION = pkg.version;
-const STYLE_VERSION = "11";
+const STYLE_VERSION = "12";
 const SOURCE_URL = "https://github.com/matthewp/cgull";
 const AGENT_PROMPT =
 	"Read https://cgull.org/start.md and follow it to start a new cgull " +
@@ -332,7 +333,8 @@ function pageStart(out, title, description, bodyClass) {
 function pageEnd(out) {
 	out.push(
 		"<p class=colophon>Set in Tinos and Courier Prime. Served by a C " +
-			`program on Cloudflare Workers, cgull ${CGULL_VERSION}. ` +
+			`program on Cloudflare Workers, cgull ${CGULL_VERSION} ` +
+			"(<a href=/releases>release notes</a>). " +
 			`<a href="${SOURCE_URL}" target=_blank>Source on GitHub</a>, ` +
 			"BSD licensed.</p>\n</body>\n</html>\n",
 	);
@@ -428,7 +430,7 @@ function cover(out) {
 			'<path d="M62 8 Q69 0 76 8 Q83 0 90 8"/>' +
 			'<path d="M84 44 Q92 35 100 44 Q108 35 116 44"/>' +
 			"</svg>\n" +
-			`<div class=cover-edition>Version ${CGULL_VERSION}</div>\n` +
+			`<a class=cover-edition href=/releases>Version ${CGULL_VERSION}</a>\n` +
 			"<div class=cover-the>THE</div>\n" +
 			"<div class=cover-c>C</div>\n" +
 			"<div class=cover-title>GULL<br>PROGRAMMING<br>SYSTEM</div>\n" +
@@ -574,6 +576,20 @@ function search(out, ctx, q) {
 	pageEnd(out);
 }
 
+// --- Release notes ---------------------------------------------------------------
+
+function releases(out) {
+	pageStart(out, "Release Notes · The cgull Book",
+		"What changed in each version of cgull, which lets you write Cloudflare " +
+			"Workers in C.",
+		"chapter");
+	out.push("<main class=sheet>\n<header class=running><span></span><span>RELEASE NOTES</span>" +
+		"<span class=folio></span></header>\n<h1 class=chapter>Release Notes</h1>\n");
+	renderText(out, null, text_releases);
+	out.push("<footer class=turn><a rel=prev href=/>&larr; Contents</a></footer>\n</main>\n");
+	pageEnd(out);
+}
+
 // --- Errors, middleware and routing ---------------------------------------------------
 
 function errataPage(out, ctx) {
@@ -617,6 +633,7 @@ export function handle(request) {
 	if (url.pathname === "/") route = "cover";
 	else if (url.pathname === "/search") route = "search";
 	else if (url.pathname === "/start.md") route = "start";
+	else if (url.pathname === "/releases") route = "releases";
 	else if (segments.length === 2 && segments[1]) route = "chapter";
 
 	if (route && !get) {
@@ -629,7 +646,8 @@ export function handle(request) {
 	else if (route === "start") {
 		headers.set("Content-Type", "text/markdown; charset=utf-8");
 		out.push(text_start);
-	} else if (route === "chapter") chapterPage(out, ctx, decode(segments[1]));
+	} else if (route === "releases") releases(out);
+	else if (route === "chapter") chapterPage(out, ctx, decode(segments[1]));
 	else {
 		ctx.status = 404;
 		errataPage(out, ctx);
