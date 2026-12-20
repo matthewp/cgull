@@ -27,7 +27,7 @@
 #include <stddef.h>
 #include <time.h>
 
-// The cgull version as a string, e.g. "0.9.0". `cgull build` defines it.
+// The cgull version as a string, e.g. "0.9.1". `cgull build` defines it.
 #ifndef CGULL_VERSION
 #define CGULL_VERSION "unknown"
 #endif

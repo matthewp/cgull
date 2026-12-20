@@ -5,6 +5,25 @@ runtime. Every release is also on
 <a href="https://github.com/matthewp/cgull/releases" target=_blank>GitHub</a>
 and <a href="https://www.npmjs.com/package/create-cgull" target=_blank>npm</a>.</p>
 
+<h2 id=v0.9.1>0.9.1 <span class=when>December 20, 2026</span> <a class=anchor href="#v0.9.1" aria-label="Link to 0.9.1">#</a></h2>
+
+<p><b>Fewer leaks in long connections.</b> A few internal buffers were
+never freed, so in a TCP connection that doesn't use
+<code>cg_mark</code> and <code>cg_release</code> they piled up until the
+connection ended. Requests were unaffected, since their memory is reset
+after every run.</p>
+
+<ul>
+<li><code>cg_fetch_send</code> now frees the request head it builds.</li>
+<li>Calls that don't return data (<code>cg_kv_put</code>,
+<code>cg_kv_delete</code>, <code>cg_r2_put</code>, <code>cg_r2_delete</code>,
+<code>cg_subscribe</code>, <code>cg_unsubscribe</code>,
+<code>cg_set_status</code>) now free the reply they ignore.</li>
+<li>The WebCrypto functions free their result.</li>
+<li>A reallocation no longer looks at a pointer after
+<code>realloc</code> has moved it.</li>
+</ul>
+
 <h2 id=v0.9.0>0.9.0 <span class=when>December 19, 2026</span> <a class=anchor href="#v0.9.0" aria-label="Link to 0.9.0">#</a></h2>
 
 <p><b>Cron triggers.</b> A program can now run on a schedule, with no
