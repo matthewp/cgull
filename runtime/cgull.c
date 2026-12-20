@@ -102,10 +102,11 @@ static size_t made_find(void *p) {
 static void *xrealloc(void *p, size_t size) {
 	if (!tracking) return grow(p, size);
 	size_t i = p ? made_find(p) : made_len;
+	bool fresh = !p;
 	void *q = grow(p, size);
 	if (i < made_len) {
 		made[i] = q;
-	} else if (!p) {
+	} else if (fresh) {
 		if (made_len == made_cap) {
 			made_cap = made_cap ? made_cap * 2 : 256;
 			made = grow(made, made_cap * sizeof *made);
@@ -579,6 +580,7 @@ int cg_fetch_send(cg_fetch *f) {
 		sb_add(&head, "\n", 1);
 	}
 	f->id = cg__fetch(head.s, head.len, f->body, f->body_len);
+	xfree(head.s);
 	f->status = cg__fetch_info(f->id, 0, NULL, 0, NULL, 0);
 	f->error = fetch_piece(f->id, 3, NULL, NULL);
 	f->response = fetch_piece(f->id, 1, NULL, &f->response_len);
@@ -678,6 +680,8 @@ static int call_keep(strbuf *args, char **data, size_t *len) {
 	} else if (data) {
 		*data = buf;
 		if (len) *len = n > 0 ? (size_t)n : 0;
+	} else {
+		xfree(buf);
 	}
 	return state;
 #else
@@ -1425,12 +1429,17 @@ char *cg_token(size_t len) {
 static bool crypto_op(strbuf *a, unsigned char *out, size_t out_len) {
 	char *data;
 	size_t n;
-	if (call(a, &data, &n) != CALL_DONE) return false;
+	if (call(a, &data, &n) != CALL_DONE) {
+		xfree(data);
+		return false;
+	}
 	if (n < out_len) {
 		last_error = "cgull: a short result from WebCrypto";
+		xfree(data);
 		return false;
 	}
 	memcpy(out, data, out_len);
+	xfree(data);
 	return true;
 }
 
