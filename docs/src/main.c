@@ -46,6 +46,9 @@ static const char text_json[] = {
 static const char text_connections[] = {
 #embed "pages/connections.html"
 	, 0};
+static const char text_objects[] = {
+#embed "pages/objects.html"
+	, 0};
 static const char text_internals[] = {
 #embed "pages/internals.html"
 	, 0};
@@ -68,7 +71,8 @@ static chapter chapters[] = {
 	{"bindings", "8", "Bindings", text_bindings, NULL, 0, 0},
 	{"json", "9", "JSON and Cryptography", text_json, NULL, 0, 0},
 	{"connections", "10", "Connections", text_connections, NULL, 0, 0},
-	{"internals", "11", "How cgull Works", text_internals, NULL, 0, 0},
+	{"objects", "11", "Durable Objects", text_objects, NULL, 0, 0},
+	{"internals", "12", "How cgull Works", text_internals, NULL, 0, 0},
 	{"reference", "A", "Reference Manual", NULL, generate_reference, 0, 0},
 	{"performance", "B", "Performance", text_performance, NULL, 0, 0},
 	{"index", NULL, "Index", NULL, generate_index, 0, 0},

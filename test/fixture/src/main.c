@@ -421,7 +421,76 @@ static void other(const char *schedule, time_t when) {
 	(void)when;
 }
 
+// A Durable Object, Counter: its count lives in its own database, and it
+// has an alarm that records each time it rings.
+static void counter_setup(void) {
+	cg_d1_query(CG_SELF, "CREATE TABLE IF NOT EXISTS counter (n INTEGER NOT NULL)");
+	cg_d1_query(CG_SELF, "CREATE TABLE IF NOT EXISTS rings (retries INTEGER, at INTEGER)");
+}
+
+static void counter_add(cg_req *req, cg_res *res) {
+	counter_setup();
+	cg_rows *r = cg_d1_query(CG_SELF, "SELECT n FROM counter");
+	long long n = cg_rows_count(r) ? cg_row_int(r, 0, "n") : 0;
+	const char *by = cg_query(req, "by");
+	n += by ? atoll(by) : 1;
+	cg_d1 *q = cg_d1_prepare(CG_SELF, cg_rows_count(r) ? "UPDATE counter SET n = ?" : "INSERT INTO counter (n) VALUES (?)");
+	cg_d1_bind_int(q, n);
+	cg_rows *w = cg_d1_exec(q);
+	cg_text(res, 200, cg_sprintf("%s=%lld changes=%lld", cg_object_name(), n, w ? cg_rows_changes(w) : -1LL));
+}
+
+static void counter_alarm(cg_req *req, cg_res *res) {
+	const char *in = cg_query(req, "in");
+	if (strcmp(cg_method(req), "POST") == 0) cg_alarm_in(atoll(in ? in : "1000"));
+	else if (strcmp(cg_method(req), "DELETE") == 0) cg_alarm_cancel();
+	long long next = cg_alarm_next();
+	cg_text(res, 200, next > 0 ? "set" : next == 0 ? "none" : err());
+}
+
+static void counter_rings(cg_req *req, cg_res *res) {
+	counter_setup();
+	cg_rows *r = cg_d1_query(CG_SELF, "SELECT retries FROM rings ORDER BY rowid");
+	cg_set_header(res, "Content-Type", "text/plain");
+	for (int i = 0; i < cg_rows_count(r); i++) cg_printf(res, "%lld;", cg_row_int(r, i, "retries"));
+}
+
+// Fails the first time, so the alarm is retried.
+static void ring(int retries) {
+	counter_setup();
+	cg_d1 *q = cg_d1_prepare(CG_SELF, "INSERT INTO rings (retries, at) VALUES (?, unixepoch())");
+	cg_d1_bind_int(q, retries);
+	cg_d1_exec(q);
+	printf("ring %s retries=%d\n", cg_object_name(), retries);
+	if (retries == 0) exit(4);
+}
+
+// The Worker's side: the counter called :name, through cg_fetch.
+static void count(cg_req *req, cg_res *res) {
+	cg_fetch *f = cg_fetch_new("POST", cg_sprintf("do://COUNTER/%s/add?by=%s", cg_param(req, "name"),
+	                                              cg_query(req, "by") ? cg_query(req, "by") : "1"));
+	int status = cg_fetch_send(f);
+	cg_text(res, status ? status : 502, status ? cg_fetch_body(f, NULL) : cg_fetch_error(f));
+}
+
+// CG_SELF and alarms outside an object.
+static void not_object(cg_req *req, cg_res *res) {
+	cg_rows *r = cg_d1_query(CG_SELF, "SELECT 1");
+	const char *sql_err = r ? "none" : err();
+	cg_text(res, 200, cg_sprintf("sql=%s alarm=%lld name=%s object=%d", sql_err, cg_alarm_next(),
+	                             cg_object_name() ? cg_object_name() : "-", cg_object("Counter")));
+}
+
 int main(void) {
+	if (cg_object("Counter")) {
+		cg_post("/add", counter_add);
+		cg_any("/alarm", counter_alarm);
+		cg_get("/rings", counter_rings);
+		cg_on_alarm(ring);
+		return cg_run();
+	}
+	cg_post("/count/:name", count);
+	cg_get("/not-object", not_object);
 	cg_cron("*/5 * * * *", tick);
 	cg_cron("fail", fail);
 	cg_cron(NULL, other);

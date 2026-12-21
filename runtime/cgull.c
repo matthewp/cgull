@@ -1744,6 +1744,66 @@ static int run_cron(const char *schedule) {
 	return 0;
 }
 
+// --- Durable Objects ---------------------------------------------------------
+//
+// In a Durable Object, the program runs with CGULL_OBJECT set to the
+// object's class and CGULL_OBJECT_NAME to the name it was reached by. A
+// request to it is an ordinary request; an alarm is a run with CGULL_ALARM
+// set to how many times it has been retried. The object's own database is
+// D1's operation with the binding CG_SELF, and its alarm is reached with
+// "object.alarm" operations; both are answered by the shim, which has the
+// object's state.
+
+bool cg_object(const char *name) {
+	const char *cls = getenv("CGULL_OBJECT");
+	return cls && name && strcmp(cls, name) == 0;
+}
+
+const char *cg_object_name(void) {
+	return getenv("CGULL_OBJECT") ? getenv("CGULL_OBJECT_NAME") : NULL;
+}
+
+static cg_alarm_handler alarm_handler;
+
+void cg_on_alarm(cg_alarm_handler handler) { alarm_handler = handler; }
+
+static bool alarm_op(const char *what, long long ms, long long *got) {
+	strbuf a = op_start(what, "");
+	char *n = cg_sprintf("%lld", ms);
+	arg_str(&a, n);
+	xfree(n);
+	char *data;
+	bool ok = call(&a, &data, NULL) == CALL_DONE;
+	if (ok && got) *got = data ? strtoll(data, NULL, 10) : 0;
+	xfree(data);
+	return ok;
+}
+
+bool cg_alarm_at(long long ms) { return alarm_op("object.alarm.set", ms, NULL); }
+
+bool cg_alarm_in(long long ms) {
+	struct timespec now;
+	clock_gettime(CLOCK_REALTIME, &now);
+	return cg_alarm_at((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000 + ms);
+}
+
+long long cg_alarm_next(void) {
+	long long at;
+	return alarm_op("object.alarm.get", 0, &at) ? at : -1;
+}
+
+bool cg_alarm_cancel(void) { return alarm_op("object.alarm.delete", 0, NULL); }
+
+static int run_alarm(const char *retries) {
+	if (!alarm_handler) {
+		fprintf(stderr, "cgull: no alarm handler for %s\n", getenv("CGULL_OBJECT"));
+		return 1;
+	}
+	alarm_handler(atoi(retries));
+	fflush(stdout);
+	return 0;
+}
+
 // --- Memory ----------------------------------------------------------------
 
 #ifdef __wasm__
@@ -1845,6 +1905,8 @@ int cg_run(void) {
 	if (proto && strcmp(proto, "TCP") == 0) return run_connection();
 	const char *schedule = getenv("CGULL_CRON");
 	if (schedule) return run_cron(schedule);
+	const char *retries = getenv("CGULL_ALARM");
+	if (retries) return run_alarm(retries);
 
 	static cg_req req;
 	static cg_res res = {.status = 200};

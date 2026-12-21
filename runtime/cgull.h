@@ -462,4 +462,59 @@ typedef void (*cg_cron_handler)(const char *schedule, time_t when);
 // without a handler of its own.
 void cg_cron(const char *schedule, cg_cron_handler handler);
 
+// --- Durable Objects ---------------------------------------------------------
+//
+// A Durable Object is a named instance with storage of its own, which one
+// request at a time can use: a counter, a lock, a rate limiter, a game.
+// The program can be the Worker and its objects at once. Declare each
+// class in cloudflare.config.ts, with a binding to reach it by:
+//
+//     exports: { Limiter: exports.durableObject({ storage: "sqlite" }) },
+//     env: { LIMITER: bindings.durableObject({ exportName: "Limiter" }) },
+//
+// and give each its own routes in main:
+//
+//     int main(void) {
+//         if (cg_object("Limiter")) {
+//             cg_post("/next", next);
+//             return cg_run();
+//         }
+//         cg_get("/", home);
+//         return cg_run();
+//     }
+//
+// The Worker reaches an object with cg_fetch, at do://BINDING/name/path:
+// the object called name (made the first time it's asked for), which gets
+// the request for /path. Each request to an object still starts the
+// program afresh; what lasts is in the object's own SQLite database,
+// which the D1 functions reach as CG_SELF:
+//
+//     cg_rows *r = cg_d1_query(CG_SELF, "SELECT n FROM counter");
+//
+// Those calls never wait. A request waiting on cg_fetch lets another
+// request to the same object start, so keep each read and the write that
+// depends on it together, with no fetch in between.
+
+// The binding name for the object's own database, in cg_d1_prepare and
+// cg_d1_query.
+#define CG_SELF "@self"
+
+// Whether the program is running as an object of this class.
+bool cg_object(const char *cls);
+// The object's name, as in do://BINDING/name; NULL outside an object.
+const char *cg_object_name(void);
+
+// An object can set one alarm, which runs its alarm handler at a set time,
+// whether or not anyone has asked it anything. Setting another replaces
+// it. Times are in milliseconds since 1970. If the handler fails (exits
+// with a status other than 0, or crashes), Cloudflare runs it again, up
+// to six times, with retries counting up from 0.
+typedef void (*cg_alarm_handler)(int retries);
+void cg_on_alarm(cg_alarm_handler handler);
+bool cg_alarm_in(long long ms);
+bool cg_alarm_at(long long ms);
+// When the alarm is set for, 0 if it isn't, or -1 on failure.
+long long cg_alarm_next(void);
+bool cg_alarm_cancel(void);
+
 #endif

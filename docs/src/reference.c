@@ -22,6 +22,7 @@ const char *const reference_groups[] = {
 	"Connections",
 	"Rooms",
 	"Cron",
+	"Durable Objects",
 };
 const size_t reference_groups_len = sizeof reference_groups / sizeof *reference_groups;
 
@@ -201,7 +202,7 @@ const ref_entry reference[] = {
 	 "declared with <code>bindings.text</code> or <code>bindings.secret</code> "
 	 "in <code>cloudflare.config.ts</code> (Section 7.1). Bindings such as KV "
 	 "namespaces are not strings and are not visible. The CGI variables of "
-	 "Section 11.2 are here too."},
+	 "Section 12.2 are here too."},
 	{"cg_log", "The Environment", "void cg_log(const char *fmt, ...);",
 	 "Writes a formatted line, with a newline added, to standard error, "
 	 "which goes to the Worker's logs: the terminal running <code>cf "
@@ -216,7 +217,9 @@ const ref_entry reference[] = {
 	 "cg_fetch *cg_fetch_new(const char *method, const char *url);",
 	 "Starts a request. <code>method</code> is <code>\"GET\"</code>, "
 	 "<code>\"POST\"</code> and so on; <code>NULL</code> means GET. Nothing "
-	 "is sent until <code>cg_fetch_send</code>."},
+	 "is sent until <code>cg_fetch_send</code>. A <code>url</code> of the form "
+	 "<code>do://BINDING/name/path</code> goes to the Durable Object called "
+	 "<code>name</code> (Chapter 11)."},
 	{"cg_fetch_set_header", "Outgoing Requests",
 	 "void cg_fetch_set_header(cg_fetch *f, const char *name, const char *value);",
 	 "Adds a request header. As with <code>cg_set_header</code>, carriage "
@@ -435,6 +438,25 @@ const ref_entry reference[] = {
 	 "A cron handler. It gets the schedule that fired, as written in the trigger, and the time the run was due, in Unix seconds."},
 	{"cg_cron", "Cron", "void cg_cron(const char *schedule, cg_cron_handler handler);",
 	 "Runs <code>handler</code> when the cron trigger for <code>schedule</code> fires; <code>schedule</code> must match the trigger's exactly. With <code>NULL</code>, the handler takes any schedule that has none of its own. Call it in <code>main</code> beside the routes; <code>cg_run</code> calls the handler when the program was started by a trigger (<code>CGULL_CRON</code> set) rather than a request. The run fails if no handler matches, or the program exits with a status other than <code>0</code>."},
+	// --- Durable Objects
+	{"CG_SELF", "Durable Objects", "#define CG_SELF \"@self\"",
+	 "The binding name for a Durable Object's own SQLite database, to give <code>cg_d1_prepare</code> and <code>cg_d1_query</code> in place of a D1 binding. Its queries never wait. Outside an object, they fail."},
+	{"cg_object", "Durable Objects", "bool cg_object(const char *cls);",
+	 "Whether the program is running as a Durable Object of class <code>cls</code>, as declared under <code>exports</code> in <code>cloudflare.config.ts</code>. Call it in <code>main</code> to register the object's routes, and its alarm handler, instead of the Worker's. Always false in a native build."},
+	{"cg_object_name", "Durable Objects", "const char *cg_object_name(void);",
+	 "The object's name, the one it was reached by in <code>do://BINDING/name/path</code>; <code>NULL</code> outside an object."},
+	{"cg_alarm_handler", "Durable Objects", "typedef void (*cg_alarm_handler)(int retries);",
+	 "An alarm handler. <code>retries</code> is 0 the first time, and counts up each time Cloudflare runs it again after a failure."},
+	{"cg_on_alarm", "Durable Objects", "void cg_on_alarm(cg_alarm_handler handler);",
+	 "Runs <code>handler</code> when the object's alarm rings. It has no request or response; what it prints goes to the logs. If it crashes or the program exits with a status other than 0, the alarm is retried, up to six times."},
+	{"cg_alarm_in", "Durable Objects", "bool cg_alarm_in(long long ms);",
+	 "Sets the object's alarm for <code>ms</code> milliseconds from now, replacing any already set. False on failure, or outside an object."},
+	{"cg_alarm_at", "Durable Objects", "bool cg_alarm_at(long long ms);",
+	 "Sets the object's alarm for a time in milliseconds since 1970, replacing any already set."},
+	{"cg_alarm_next", "Durable Objects", "long long cg_alarm_next(void);",
+	 "When the alarm is set for, in milliseconds since 1970; <code>0</code> if it isn't set, <code>-1</code> on failure or outside an object."},
+	{"cg_alarm_cancel", "Durable Objects", "bool cg_alarm_cancel(void);",
+	 "Clears the object's alarm."},
 };
 const size_t reference_len = sizeof reference / sizeof *reference;
 

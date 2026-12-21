@@ -120,7 +120,12 @@ the object from R2 itself, passing on the request's
 becomes the response's body as a stream.</p>
 
 <p>The Worker itself, <code>build/worker.js</code>, is a few lines: it
-passes each request, and the Worker's string variables, to the shim.</p>
+passes each request, and the Worker's string variables, to the shim.
+For each Durable Object class in <code>cloudflare.config.ts</code>, it
+also has a class of a few lines more, which passes the object's requests
+and alarms to the shim along with the object's state; the shim sets
+<code>CGULL_OBJECT</code> for <code>cg_object</code>, and answers
+<code>CG_SELF</code> queries and alarm calls from that state.</p>
 
 <h2>Reusing Instances</h2>
 

@@ -89,6 +89,11 @@ All of it is in [`runtime/cgull.h`](runtime/cgull.h).
   `cg_timingsafe_equal`; `cg_password_hash`/`cg_password_verify`.
 - **Cron:** `cg_cron(schedule, handler)` runs a handler when a cron
   trigger fires; `cgull run --cron <schedule>` fires one locally.
+- **Durable Objects:** `cg_object("Name")` in `main` registers an
+  object's routes; the Worker reaches it with `cg_fetch` at
+  `do://BINDING/name/path`. State lives in the object's SQLite, through
+  the D1 functions with `CG_SELF`. Alarms: `cg_on_alarm`, `cg_alarm_in`,
+  `cg_alarm_at`, `cg_alarm_next`, `cg_alarm_cancel`.
 - **Env and logs:** `cg_env("NAME")` reads Worker vars and secrets.
   `cg_log(...)` writes to the Worker's logs. `CGULL_VERSION` is the
   version string.
@@ -128,7 +133,7 @@ https://cgull.org. Cloudflare Workers Builds deploys it from `main`
 
 ## Not yet
 
-- Service bindings and Durable Objects as `cg_fetch` addresses.
+- Service bindings as `cg_fetch` addresses.
 - Streaming responses: output is buffered until the handler returns.
 - Multipart form bodies.
 

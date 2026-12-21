@@ -16,6 +16,7 @@ import text_environment from "../../docs/src/pages/environment.html";
 import text_internals from "../../docs/src/pages/internals.html";
 import text_json from "../../docs/src/pages/json.html";
 import text_memory from "../../docs/src/pages/memory.html";
+import text_objects from "../../docs/src/pages/objects.html";
 import text_performance from "../../docs/src/pages/performance.html";
 import text_preface from "../../docs/src/pages/preface.html";
 import text_releases from "../../docs/src/pages/releases.html";
@@ -51,7 +52,8 @@ const chapters = [
 	{ slug: "bindings", label: "8", title: "Bindings", html: text_bindings },
 	{ slug: "json", label: "9", title: "JSON and Cryptography", html: text_json },
 	{ slug: "connections", label: "10", title: "Connections", html: text_connections },
-	{ slug: "internals", label: "11", title: "How cgull Works", html: text_internals },
+	{ slug: "objects", label: "11", title: "Durable Objects", html: text_objects },
+	{ slug: "internals", label: "12", title: "How cgull Works", html: text_internals },
 	{ slug: "reference", label: "A", title: "Reference Manual", html: null, generate: generate_reference },
 	{ slug: "performance", label: "B", title: "Performance", html: text_performance },
 	{ slug: "index", label: null, title: "Index", html: null, generate: generate_index },

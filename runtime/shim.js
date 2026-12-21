@@ -27,11 +27,12 @@ export function stringVars(env = {}) {
 
 // env is the Worker's env: its strings become environment variables, and
 // its bindings (KV, D1, ...) are what cg_kv_*, cg_d1_* and cg_call reach.
-export async function runCgi(module, request, workerEnv = {}) {
+export async function runCgi(module, request, workerEnv = {}, object = null) {
 	const info = moduleInfo(module);
 	const body = new Uint8Array(await request.arrayBuffer());
-	const env = { ...stringVars(workerEnv), ...cgiEnv(request, body.length) };
+	const env = { ...stringVars(workerEnv), ...cgiEnv(request, body.length), ...objectVars(object) };
 	const ctx = {
+		object,
 		environ: Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`)),
 		out: { 1: [], 2: [] },
 		stdin: body,
@@ -66,14 +67,19 @@ export async function runCgi(module, request, workerEnv = {}) {
 // that fired and CGULL_CRON_TIME to when it was due, in Unix seconds, and
 // no request. What it prints goes to the logs. A crash or an exit status
 // other than 0 throws, so Cloudflare counts the run as failed.
-export async function runScheduled(module, controller, workerEnv = {}) {
-	const info = moduleInfo(module);
-	const env = {
-		...stringVars(workerEnv),
+export function runScheduled(module, controller, workerEnv = {}) {
+	return runEvent(module, workerEnv, {
 		CGULL_CRON: controller.cron ?? "",
 		CGULL_CRON_TIME: String(Math.floor((controller.scheduledTime ?? Date.now()) / 1000)),
-	};
+	});
+}
+
+// A run with no request, for cron triggers and alarms: vars say why.
+async function runEvent(module, workerEnv, vars, object = null) {
+	const info = moduleInfo(module);
+	const env = { ...stringVars(workerEnv), ...objectVars(object), ...vars };
 	const ctx = {
+		object,
 		environ: Object.entries(env).map(([k, v]) => encoder.encode(`${k}=${v}\0`)),
 		out: { 1: [], 2: [] },
 		stdin: new Uint8Array(),
@@ -94,6 +100,68 @@ export async function runScheduled(module, controller, workerEnv = {}) {
 	if (stdout.length) console.log(decoder.decode(stdout).trimEnd());
 	if (stderr.length) console.log(decoder.decode(stderr).trimEnd());
 	if (code !== 0) throw new Error(`cgull: the program exited with status ${code}`);
+}
+
+// --- Durable Objects -----------------------------------------------------------
+//
+// cgull build writes a class for each Durable Object in cloudflare.config.ts,
+// which hands its requests and alarms to these. The program runs as usual,
+// with CGULL_OBJECT naming the class (for cg_object) and CGULL_OBJECT_NAME
+// the instance. Its own SQLite database is D1's operation with the binding
+// "@self" (CG_SELF), and its alarm the "object.alarm" operations; both use
+// the object's state, which the run carries as ctx.object.
+
+export function runObject(module, request, self, className) {
+	return runCgi(module, request, self.env, { state: self.ctx, className });
+}
+
+export function runAlarm(module, self, className, info) {
+	return runEvent(module, self.env, { CGULL_ALARM: String(info?.retryCount ?? 0) },
+		{ state: self.ctx, className });
+}
+
+function objectVars(object) {
+	if (!object) return {};
+	const id = object.state.id;
+	return { CGULL_OBJECT: object.className, CGULL_OBJECT_NAME: id.name ?? id.toString() };
+}
+
+// D1's operation on the object's own database. Its calls are synchronous.
+function selfQuery(state, sql, params) {
+	const db = state.storage.sql;
+	const cursor = db.exec(sql, ...params);
+	const rows = [...cursor.raw()];
+	const cols = cursor.columnNames;
+	const [changes, lastId] = db.exec("SELECT changes(), last_insert_rowid()").raw().next().value;
+	return encodeRows(cols, rows, changes, lastId);
+}
+
+async function objectOp(object, op, ms) {
+	const storage = object.state.storage;
+	switch (op) {
+		case "object.alarm.set":
+			await storage.setAlarm(ms);
+			return {};
+		case "object.alarm.get":
+			return { data: encoder.encode(String((await storage.getAlarm()) ?? 0)) };
+		case "object.alarm.delete":
+			await storage.deleteAlarm();
+			return {};
+	}
+	throw new Error(`unknown operation ${op}`);
+}
+
+// cg_fetch to do://BINDING/name/path: the request goes to the object called
+// name, as a request for /path.
+function objectRequest(url, init, bindings) {
+	const m = /^do:\/\/([^/]+)\/([^/?#]+)([^#]*)$/.exec(url);
+	if (!m) throw new Error(`bad Durable Object address ${url}; it's do://BINDING/name/path`);
+	const ns = bindings?.[m[1]];
+	if (!ns || typeof ns.getByName !== "function")
+		throw new Error(`no Durable Object binding named ${m[1]}; is it in cloudflare.config.ts?`);
+	const rest = m[3].startsWith("/") ? m[3] : `/${m[3]}`;
+	const stub = ns.getByName(decodeURIComponent(m[2]));
+	return stub.fetch(new Request(`https://${m[1].toLowerCase()}.object${rest}`, init));
 }
 
 // cg_r2_serve: the program set this header instead of writing a body, and
@@ -260,7 +328,10 @@ function makeSlot(module, info, { connection = false } = {}) {
 			const body = bodyLen ? bytes().slice(bodyPtr, bodyPtr + bodyLen) : undefined;
 			const got = { status: 0, headers: null, body: null, error: null };
 			try {
-				const res = await fetch(url, { method, headers, body });
+				const init = { method, headers, body };
+				const res = url.startsWith("do://")
+					? await objectRequest(url, init, slot.ctx.bindings)
+					: await fetch(url, init);
 				got.status = res.status;
 				got.headers = res.headers;
 				got.body = new Uint8Array(await res.arrayBuffer());
@@ -315,6 +386,13 @@ function makeSlot(module, info, { connection = false } = {}) {
 					throw new Error(`unknown operation ${op}`);
 				}
 				return done({ data: new Uint8Array(out) });
+			}
+			// A Durable Object's own database and alarm: see "Durable Objects".
+			if (op.startsWith("object.") || (op === "d1" && name === "@self")) {
+				const object = slot.ctx.object;
+				if (!object) throw new Error("only a Durable Object has CG_SELF and an alarm");
+				if (op === "d1") return done({ data: selfQuery(object.state, text(2), args.slice(3).map(decodeParam)) });
+				return done(await objectOp(object, op, Number(text(2))));
 			}
 			const b = slot.ctx.bindings?.[name];
 			if (b == null || typeof b !== "object")

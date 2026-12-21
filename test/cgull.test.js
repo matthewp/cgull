@@ -539,6 +539,121 @@ describe("cron", () => {
 	});
 });
 
+describe("Durable Objects", async () => {
+	const { DatabaseSync } = await import("node:sqlite");
+	const { runAlarm, runObject } = await import("../runtime/shim.js");
+	const { objectClasses } = await import("../lib/build.js");
+
+	// A stand-in for a Durable Object's state: SQLite on Node's, as
+	// storage.sql's synchronous exec, and an alarm.
+	function fakeState(name) {
+		const db = new DatabaseSync(":memory:");
+		let alarm = null;
+		return {
+			id: { name, toString: () => `id-of-${name}` },
+			storage: {
+				sql: {
+					exec(sql, ...params) {
+						const stmt = db.prepare(sql);
+						const cols = stmt.columns().map((c) => c.name);
+						const rows = cols.length ? stmt.all(...params).map((r) => cols.map((c) => r[c])) : (stmt.run(...params), []);
+						return { columnNames: cols, raw: () => rows[Symbol.iterator]() };
+					},
+				},
+				async setAlarm(ms) { alarm = ms; },
+				async getAlarm() { return alarm; },
+				async deleteAlarm() { alarm = null; },
+			},
+		};
+	}
+
+	// A namespace whose objects run the fixture as class Counter.
+	const objects = new Map();
+	const env = {
+		COUNTER: {
+			getByName(name) {
+				if (!objects.has(name)) objects.set(name, { ctx: fakeState(name), env });
+				const self = objects.get(name);
+				return { fetch: (request) => runObject(wasm, request, self, "Counter") };
+			},
+		},
+	};
+	const post = async (p) => (await runCgi(wasm, new Request(`https://example.com${p}`, { method: "POST" }), env)).text();
+	const inObject = async (name, p, init) => {
+		env.COUNTER.getByName(name);
+		const self = objects.get(name);
+		return (await runObject(wasm, new Request(`https://counter.object${p}`, init), self, "Counter")).text();
+	};
+
+	test("do:// reaches the named object, whose count lasts in its database", async () => {
+		assert.equal(await post("/count/a"), "a=1 changes=1");
+		assert.equal(await post("/count/a?by=5"), "a=6 changes=1");
+		assert.equal(await post("/count/b"), "b=1 changes=1");
+		assert.equal(await post("/count/a"), "a=7 changes=1");
+	});
+
+	test("an object's routes aren't the Worker's, and the reverse", async () => {
+		assert.equal((await runCgi(wasm, new Request("https://example.com/add", { method: "POST" }), env)).status, 404);
+		assert.match(await inObject("a", "/not-object"), /^Not found/);
+	});
+
+	test("alarms: set, read, cancel, and a failed run is retried", async () => {
+		assert.equal(await inObject("c", "/alarm"), "none");
+		assert.equal(await inObject("c", "/alarm?in=60000", { method: "POST" }), "set");
+		const at = await objects.get("c").ctx.storage.getAlarm();
+		assert.ok(Math.abs(at - (Date.now() + 60000)) < 2000);
+		assert.equal(await inObject("c", "/alarm", { method: "DELETE" }), "none");
+
+		const self = objects.get("c");
+		const log = console.log;
+		const lines = [];
+		console.log = (...a) => lines.push(a.join(" "));
+		try {
+			await assert.rejects(runAlarm(wasm, self, "Counter", { retryCount: 0 }), /exited with status 4/);
+			await runAlarm(wasm, self, "Counter", { retryCount: 1, isRetry: true });
+		} finally {
+			console.log = log;
+		}
+		assert.deepEqual(lines, ["ring c retries=0", "ring c retries=1"]);
+		assert.equal(await inObject("c", "/rings"), "0;1;");
+	});
+
+	test("outside an object, CG_SELF and alarms fail, and there's no name", async () => {
+		const res = await runCgi(wasm, new Request("https://example.com/not-object"), env);
+		assert.equal(await res.text(),
+			"sql=only a Durable Object has CG_SELF and an alarm alarm=-1 name=- object=0");
+	});
+
+	test("a bad do:// address or binding says so", async () => {
+		const get = async (url) => (await runCgi(wasm, new Request(`https://example.com/proxy?url=${encodeURIComponent(url)}`), env)).text();
+		assert.match(await get("do://NOPE/x/y"), /status=0 error=yes/);
+		assert.match(await get("do://COUNTER"), /status=0 error=yes/);
+	});
+
+	test("cgull build finds the classes in cloudflare.config.ts", async () => {
+		const dir = fs.mkdtempSync(path.join(fixture, "..", "cfg-"));
+		try {
+			fs.writeFileSync(path.join(dir, "cloudflare.config.ts"), `
+const exports = { durableObject: (o: object) => ({ type: "durable-object", ...o }) };
+export default { worker: { exports: {
+	Limiter: exports.durableObject({ storage: "sqlite" }),
+	CgullRoom: exports.durableObject({ storage: "sqlite" }),
+	Old: exports.durableObject({ state: "deleted" }),
+	Game: exports.durableObject({ storage: "sqlite" }),
+} } };
+`);
+			assert.deepEqual(await objectClasses(dir), ["Game", "Limiter"]);
+			// If it won't load, the names come from the text.
+			fs.appendFileSync(path.join(dir, "cloudflare.config.ts"), "\nthrow new Error('no');\n");
+			assert.deepEqual(await objectClasses(dir), ["Game", "Limiter"]);
+			fs.rmSync(path.join(dir, "cloudflare.config.ts"));
+			assert.deepEqual(await objectClasses(dir), []);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("crypto", async () => {
 	const nodeCrypto = await import("node:crypto");
 	const get = async (p) => (await runCgi(wasm, new Request("https://example.com" + p))).text();
