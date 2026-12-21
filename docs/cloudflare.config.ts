@@ -7,8 +7,12 @@ export default defineConfig({
 		// Written by cgull's Vite plugin, which compiles src/ first.
 		entrypoint: "./build/worker.js",
 		// www is redirected to the bare domain by the program (tidy, in main.c).
-		// A pull request's preview is served at <branch>.cgull.org.
-		domains: [{ hostname: "cgull.org", production: true, previews: true }, "www.cgull.org"],
+		// A pull request's preview is served at <branch>.previews.cgull.org.
+		domains: [
+			"cgull.org",
+			"www.cgull.org",
+			{ hostname: "previews.cgull.org", production: false, previews: true },
+		],
 		workersDev: false,
 	},
 });
